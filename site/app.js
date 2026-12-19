@@ -2,6 +2,60 @@
   const DATA = window.MINING_DATA;
   const STORAGE_KEY = "mining_roi_calc_state_v1";
   const APPLE_SVG = `<svg class="apple-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/></svg>`;
+  const MY_RIGS = [
+    { slug: "nvidia-geforce-rtx-3080-ti", short: "3080 Ti", label: "RTX 3080 Ti 桌面端", tip: "Ampere GA102 · 硬分叉将被排除" },
+    { slug: "nvidia-geforce-rtx-4070-laptop", short: "4070M", label: "RTX 4070 笔记本", tip: "Ada AD104 · 草案暂未收录（关注 #465）" },
+  ];
+  const MY_RIG_SLUGS = new Set(MY_RIGS.map((r) => r.slug));
+
+  // 计算我的设备在指定币种下的算力/毛收/单独净利及双卡合跑合并阶梯电费
+  function evalMyRigsForCoin(ticker) {
+    const tier = getTier();
+    const rows = MY_RIGS.map((rig) => {
+      const dev = DATA.gpus.find((g) => g.slug === rig.slug);
+      if (!dev) return { rig, supported: false };
+      const ce = dev.coins.find((c) => c.t === ticker);
+      if (!ce) return { rig, dev, supported: false };
+      const { revCny, disabled } = coinRevCny(ce, true, dev.prl_fork, state.scenario);
+      const totalW = (ce.p || 0) + state.gpuOverheadW;
+      const elec = calcMonthlyElec(totalW, tier, state.baseKwh);
+      const elecDay = state.elecEnabled ? elec.dailyCost : 0;
+      return {
+        rig,
+        dev,
+        supported: true,
+        disabled,
+        h: ce.h,
+        cardW: ce.p || 0,
+        totalW,
+        mineKwh: elec.mineKwh,
+        revCny,
+        elecDay,
+        netDay: revCny - elecDay,
+        avgRate: elec.avgRate,
+        hitTier: elec.hitTier,
+      };
+    });
+    const active = rows.filter((x) => x.supported && !x.disabled);
+    let combo = null;
+    if (active.length >= 2) {
+      const sumW = active.reduce((s, x) => s + x.totalW, 0);
+      const sumRev = active.reduce((s, x) => s + x.revCny, 0);
+      const elecCombo = calcMonthlyElec(sumW, tier, state.baseKwh);
+      const comboElecDay = state.elecEnabled ? elecCombo.dailyCost : 0;
+      combo = {
+        sumW,
+        mineKwh: elecCombo.mineKwh,
+        sumRev,
+        elecDay: comboElecDay,
+        elecMonth: state.elecEnabled ? elecCombo.marginal : 0,
+        netDay: sumRev - comboElecDay,
+        avgRate: elecCombo.avgRate,
+        hitTier: elecCombo.hitTier,
+      };
+    }
+    return { rows, combo };
+  }
 
   const DEFAULT_STATE = {
     tab: "overview",
@@ -360,6 +414,8 @@
 
     // 关键典型卡的分叉压力测试表
     const watchSlugs = [
+      "nvidia-geforce-rtx-3080-ti",
+      "nvidia-geforce-rtx-4070-laptop",
       "nvidia-geforce-rtx-5090d",
       "nvidia-geforce-rtx-5080",
       "nvidia-geforce-rtx-5070-ti",
@@ -485,7 +541,7 @@
                 const cell = (r) => `<td class="num ${r.best.netDay >= 0 ? 'green' : 'red'}">${fmtCny(r.best.netDay, true)}<div style="font-size:9.5px;color:var(--text-mute)">${r.best.t}</div></td>`;
                 return `<tr>
                   <td>
-                    <b>${g.name.replace("GeForce ", "")}</b>
+                    <b>${g.name.replace("GeForce ", "")}</b> ${MY_RIG_SLUGS.has(g.slug) ? '<span class="badge badge-purple">我的设备</span>' : ''}
                     <div>${wl ? '<span class="badge badge-green">白名单内</span>' : '<span class="badge badge-red">将排除</span>'} <span class="mute" style="font-size:10px;">${g.arch.split("-")[0]}</span></div>
                   </td>
                   <td class="num blue" style="font-weight:600;">${fmtHash(c.best.h)}<div style="font-size:9.5px;color:var(--text-mute)">${c.best.t}</div></td>
@@ -596,6 +652,7 @@
       if (filter === "profit") return r.best && r.best.netDay > 0;
       if (isGpu) {
         const n = r.dev.name.toUpperCase();
+        if (filter === "mine") return MY_RIG_SLUGS.has(r.dev.slug);
         if (filter === "whitelist") return r.dev.prl_fork === "whitelist";
         if (filter === "excluded") return r.dev.prl_fork === "excluded";
         if (filter === "rtx50") return n.includes("5090") || n.includes("5080") || n.includes("5070") || n.includes("5060") || n.includes("5050") || n.includes("PRO 6000") || n.includes("PRO 5000");
@@ -632,6 +689,7 @@
     const chips = isGpu
       ? [
           ["all", `全部 (${DATA.gpus.length})`],
+          ["mine", "★ 我的设备(2)"],
           ["cn", "国内实调研价"],
           ["profit", "仅正收益"],
           ["whitelist", "PRL白名单"],
@@ -724,10 +782,11 @@
     const d = r.dev;
     const b = r.best;
     const loss = b.netDay < 0;
+    const myBadge = isGpu && MY_RIG_SLUGS.has(d.slug) ? `<span class="badge badge-purple">★ 我的设备</span>` : "";
     const prlBadge = isGpu
-      ? d.prl_fork === "whitelist"
+      ? `${myBadge}${myBadge ? ' ' : ''}${d.prl_fork === "whitelist"
         ? `<span class="badge badge-green">PRL白名单</span>`
-        : `<span class="badge badge-red">PRL排除</span>`
+        : `<span class="badge badge-red">PRL排除</span>`}`
       : `<span class="badge badge-blue">${d.cores || '?'}核/${d.threads || '?'}线程</span>${d.data_tag ? ` <span class="badge badge-purple">${d.data_tag}</span>` : d.vendor==='Apple' ? ' <span class="badge badge-mute">整机口径</span>' : ''}`;
     const priceSrcBadge = r.priceInfo.isCustom
       ? `<span class="badge badge-purple">自定义价</span>`
@@ -1051,6 +1110,15 @@
               </div>
             </div>
             <div class="coin-note">${rs.thesis || c.history_note}</div>
+            ${(() => {
+              const mr = evalMyRigsForCoin(c.ticker);
+              const parts = mr.rows.map((x) => {
+                if (!x.supported) return `<span class="mute">${x.rig.short}: 不支持/无数据</span>`;
+                if (x.disabled) return `<span class="red">${x.rig.short}: ${fmtHash(x.h)} (分叉排除)</span>`;
+                return `<span><b>${x.rig.short}</b> <span class="blue num">${fmtHash(x.h)}</span> <span class="num ${x.netDay>=0?'green':'red'}">${fmtCny(x.netDay,true)}/天</span></span>`;
+              });
+              return `<div style="margin-top:7px;padding:6px 8px;background:rgba(139,92,246,0.10);border:1px solid rgba(139,92,246,0.3);border-radius:8px;font-size:11px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;"><span class="purple" style="font-weight:700;">★ 我的算力:</span>${parts.join("")}</div>`;
+            })()}
             <div class="coin-cta">
               <span>${rs.exchanges ? '深度·' + rs.exchanges.slice(0, 18) + (rs.exchanges.length>18?'…':'') : '查看详情'}</span>
               <span>进入股票级投研报告 →</span>
@@ -1152,6 +1220,49 @@
         <div style="font-size:13px;font-weight:600;color:var(--text);margin-top:10px;line-height:1.5;">${rs.thesis || c.history_note}</div>
         ${rs.stock_analogy ? `<div class="analogy-box"><b class="blue">📈 股票类比：</b>${rs.stock_analogy}</div>` : ""}
       </div>
+
+      ${(() => {
+        const mr = evalMyRigsForCoin(ticker);
+        const rowsHtml = mr.rows.map((x) => {
+          if (!x.supported) {
+            return `<div class="mini-stat" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div><b style="margin:0;">${x.rig.label}</b><span class="mute" style="font-size:10.5px;">${x.rig.tip}</span></div>
+              <span class="mute" style="font-size:11px;flex-shrink:0;">无实测/不支持</span>
+            </div>`;
+          }
+          return `<div class="mini-stat" style="margin-bottom:6px;${x.disabled ? 'opacity:0.5;' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div>
+                <b style="margin:0;">${x.rig.label}</b>
+                <span class="mute" style="font-size:10.5px;">${x.rig.tip}</span>
+              </div>
+              <div style="text-align:right;flex-shrink:0;">
+                <b class="num ${x.disabled ? 'red' : x.netDay>=0 ? 'green' : 'red'}" style="margin:0;font-size:14.5px;">${x.disabled ? '分叉排除' : fmtCny(x.netDay, true) + '/天'}</b>
+                <span class="mute num" style="font-size:10px;">${x.disabled ? 'V4拒收' : '月 ' + fmtCny(x.netDay*30, true)}</span>
+              </div>
+            </div>
+            <div class="num" style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:5px;padding-top:5px;border-top:1px dashed var(--border);font-size:11.5px;">
+              <span>算力 <b class="blue" style="display:inline;font-size:12px;">${fmtHash(x.h)}</b></span>
+              <span>功耗 ${x.cardW}W<span class="mute">(含平台${x.totalW}W)</span></span>
+              <span>毛收 ${fmtCny(x.revCny)}/天</span>
+              <span>电费 ${state.elecEnabled ? fmtCny(x.elecDay)+'/天' : '免'}</span>
+            </div>
+          </div>`;
+        }).join("");
+        const comboHtml = mr.combo
+          ? `<div class="mini-stat" style="margin-top:8px;background:rgba(139,92,246,0.12);border-color:rgba(139,92,246,0.4);">
+              <span class="purple" style="font-weight:700;">双卡同时开挖真实合并（总用电 ${mr.combo.mineKwh.toFixed(0)} 度/月重算阶梯）</span>
+              <b class="num ${mr.combo.netDay>=0?'green':'red'}" style="font-size:14px;">合计毛收 ${fmtCny(mr.combo.sumRev)} − 电费 ${fmtCny(mr.combo.elecDay)} = ${fmtCny(mr.combo.netDay,true)}/天（月 ${fmtCny(mr.combo.netDay*30,true)}）</b>
+              <span class="mute" style="font-size:10.5px;">合并功耗 ${mr.combo.sumW}W · 最高第 ${mr.combo.hitTier} 档 · 边际均价 ${state.elecEnabled ? '¥'+mr.combo.avgRate.toFixed(3)+'/度' : '未计电费'}</span>
+            </div>`
+          : "";
+        return `<div class="card" style="border-color:rgba(139,92,246,0.45);">
+          <div class="card-title"><span>★ 我的设备在此币种（3080 Ti 桌面 + 4070 笔记本）</span><small>${scenarioLabel(state.scenario)}</small></div>
+          ${rowsHtml}
+          ${comboHtml}
+          <div class="mute" style="font-size:10.5px;margin-top:6px;">提示：4070 笔记本算力按 Kryptex 实测 115W 满血版计；实际若受散热/功耗墙限制会略低，长期满载建议限充 60%~80% 并架空散热。</div>
+        </div>`;
+      })()}
 
       ${ticker === "PRL" ? `<div class="alert alert-danger" style="cursor:pointer;" onclick="window.__openForkPage()">
         <div class="alert-title">⚠️ 置顶必读：PRL PIP-3 硬分叉深度强解释</div>
