@@ -510,6 +510,31 @@ if m5_ref and m5_ref["coins"]:
         ea_clean["coins"] = coins_ea
         cpus_out.append(ea_clean)
 
+    # 补充 Kryptex 原库缺失的热门移动端 / 迷你主机 / AI APU（来源：XMRig 官方基准提交）
+    extra_mobile = [
+        {"slug": "ryzen-9-7945hx", "name": "Ryzen 9 7945HX (移动旗舰)", "vendor": "AMD", "rel": "2023-03", "k_usd": 699, "p_new": 4500, "p_used": 3800, "p_src": "cn", "p_note": "注：AMD 官方无 7950HX，对应型号为 7945HX。XMRig 实测 19.0~23.4 KH/s（取 21.0 KH/s），迷你主机准系统约 ¥4,000~5,000", "cores": "16", "threads": "32", "l3": "64 MB", "socket": "FP8/MoDT", "h_xmr": 21000.0, "p_w": 90, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ryzen-9-9955hx", "name": "Ryzen 9 9955HX (Zen5移动)", "vendor": "AMD", "rel": "2025-03", "k_usd": 899, "p_new": 6499, "p_used": 5200, "p_src": "cn", "p_note": "XMRig 实测 16.8~19.5 KH/s（取 18.2 KH/s）；铭凡 MS-A2 整机 32G+1T 约 ¥6,499", "cores": "16", "threads": "32", "l3": "64 MB", "socket": "MoDT", "h_xmr": 18200.0, "p_w": 85, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ryzen-ai-max-plus-395", "name": "Ryzen AI Max+ 395", "vendor": "AMD", "rel": "2025-02", "k_usd": 1999, "p_new": 14500, "p_used": 12000, "p_src": "cn", "p_note": "Strix Halo 怪兽；XMRig 实测 15.0~16.6 KH/s（取 15.8 KH/s），128GB 统一内存迷你主机 ¥12,999~16,000", "cores": "16", "threads": "32", "l3": "64 MB", "socket": "FP11", "h_xmr": 15800.0, "p_w": 95, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "i9-14900hx", "name": "i9-14900HX (移动)", "vendor": "Intel", "rel": "2024-01", "k_usd": 1399, "p_new": 9500, "p_used": 7200, "p_src": "cn", "p_note": "XMRig 实测 7.0~11.1 KH/s（取 9.5 KH/s），游戏本整机参考", "cores": "24", "threads": "32", "l3": "36 MB", "socket": "BGA1964", "h_xmr": 9500.0, "p_w": 100, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "i9-13900hx", "name": "i9-13900HX (移动)", "vendor": "Intel", "rel": "2023-01", "k_usd": 999, "p_new": None, "p_used": 6200, "p_src": "cn", "p_note": "XMRig 实测 7.4~11.5 KH/s（取 9.4 KH/s），二手游戏本整机参考", "cores": "24", "threads": "32", "l3": "36 MB", "socket": "BGA1964", "h_xmr": 9400.0, "p_w": 95, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ultra-9-285hx", "name": "Core Ultra 9 285HX", "vendor": "Intel", "rel": "2025-03", "k_usd": 1599, "p_new": 11000, "p_used": 8500, "p_src": "cn", "p_note": "Arrow Lake 移动旗舰；XMRig 实测 6.8~9.0 KH/s（取 8.5 KH/s），整机参考", "cores": "24", "threads": "24", "l3": "36 MB", "socket": "BGA2114", "h_xmr": 8500.0, "p_w": 90, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ryzen-ai-9-hx-370", "name": "Ryzen AI 9 HX 370", "vendor": "AMD", "rel": "2024-07", "k_usd": 799, "p_new": 5200, "p_used": 4200, "p_src": "cn", "p_note": "XMRig 实测 7.0~8.0 KH/s（取 7.5 KH/s），32G+1T 迷你主机约 ¥4,500~6,000", "cores": "12", "threads": "24", "l3": "24 MB", "socket": "FP8", "h_xmr": 7500.0, "p_w": 45, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ryzen-9-8945hs", "name": "Ryzen 9 8945HS", "vendor": "AMD", "rel": "2024-01", "k_usd": 499, "p_new": 3300, "p_used": 2600, "p_src": "cn", "p_note": "XMRig 实测 5.2~5.5 KH/s（取 5.35 KH/s），迷你主机常见型号", "cores": "8", "threads": "16", "l3": "16 MB", "socket": "FP8", "h_xmr": 5350.0, "p_w": 45, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ryzen-9-7940hs", "name": "Ryzen 9 7940HS", "vendor": "AMD", "rel": "2023-05", "k_usd": 429, "p_new": 2900, "p_used": 2200, "p_src": "cn", "p_note": "XMRig 实测 5.1~5.2 KH/s（取 5.15 KH/s），迷你主机常见型号", "cores": "8", "threads": "16", "l3": "16 MB", "socket": "FP8", "h_xmr": 5150.0, "p_w": 45, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ryzen-ai-7-350", "name": "Ryzen AI 7 350", "vendor": "AMD", "rel": "2025-03", "k_usd": 649, "p_new": 4500, "p_used": 3600, "p_src": "cn", "p_note": "Krackan Point；XMRig 实测 2.9~5.3 KH/s（取 4.6 KH/s），轻薄本/迷你主机参考", "cores": "8", "threads": "16", "l3": "16 MB", "socket": "FP8", "h_xmr": 4600.0, "p_w": 35, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ryzen-ai-5-340", "name": "Ryzen AI 5 340", "vendor": "AMD", "rel": "2025-03", "k_usd": 549, "p_new": 3800, "p_used": 3000, "p_src": "cn", "p_note": "XMRig 实测 3.9~4.9 KH/s（取 4.4 KH/s），入门 AI 轻薄本参考", "cores": "6", "threads": "12", "l3": "16 MB", "socket": "FP8", "h_xmr": 4400.0, "p_w": 28, "data_tag": "XMRig实测", "is_mobile": True},
+        {"slug": "ryzen-7-250", "name": "Ryzen 7 250 (780M核显)", "vendor": "AMD", "rel": "2025-01", "k_usd": 479, "p_new": 3200, "p_used": 2500, "p_src": "cn", "p_note": "Ryzen 200 系列（Hawk Point 马甲，常被口头叫 AI 250）；XMRig 实测 2.2~3.0 KH/s（取 2.8 KH/s）", "cores": "8", "threads": "16", "l3": "16 MB", "socket": "FP8", "h_xmr": 2800.0, "p_w": 35, "data_tag": "XMRig实测", "is_mobile": True},
+    ]
+    for em in extra_mobile:
+        coins_em = []
+        for t, (algo, unit_rev, h_ratio) in rx_unit.items():
+            h_val = round(em["h_xmr"] * h_ratio, 1)
+            coins_em.append({"t": t, "a": algo, "h": h_val, "p": em["p_w"], "rev": round(h_val * unit_rev, 4)})
+        coins_em.sort(key=lambda x: -x["rev"])
+        em_clean = {k: v for k, v in em.items() if k not in ("h_xmr", "p_w")}
+        em_clean["coins"] = coins_em
+        cpus_out.append(em_clean)
+
 # 默认按当前最高日收益降序排列
 gpus_out.sort(key=lambda x: -(x["coins"][0]["rev"] if x["coins"] else 0))
 cpus_out.sort(key=lambda x: -(x["coins"][0]["rev"] if x["coins"] else 0))
