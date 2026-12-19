@@ -69,6 +69,8 @@
     cpuPlatformCost: 600,
     priceMode: "used", // 'used' | 'new'
     residualPct: 0,
+    minGpuMonth: 0, // GPU 最低月净收益过滤门槛 (¥/月)，0 表示不限
+    excludeForkInvalid: false, // 是否全站排除 PRL PIP-3 分叉后失效的显卡
     scenario: "current", // current | fork_base | fork_squeeze50 | fork_squeeze80 | prl_down50 | prl_up50
     // GPU 筛选
     gpuSearch: "",
@@ -347,6 +349,16 @@
     if (selTier) selTier.value = state.presetId;
     const selScen = document.getElementById("quickScenario");
     if (selScen) selScen.value = state.scenario;
+    const selMin = document.getElementById("quickMinMonth");
+    if (selMin) {
+      const hasOpt = [...selMin.options].some((o) => Number(o.value) === Number(state.minGpuMonth));
+      selMin.value = hasOpt ? String(state.minGpuMonth) : "0";
+    }
+    const btnEx = document.getElementById("btnExcludeFork");
+    if (btnEx) {
+      btnEx.classList.toggle("active", !!state.excludeForkInvalid);
+      btnEx.textContent = state.excludeForkInvalid ? "✓ 已排除分叉失效卡" : "排除分叉失效卡";
+    }
 
     const tag = document.getElementById("elecBadge");
     if (tag) {
@@ -421,10 +433,17 @@
   window.__setRoiScope = (sc) => { state.roiScope = sc; saveState(); renderOverview(); };
   window.__setRoiType = (tp) => { state.roiType = tp; saveState(); renderOverview(); };
 
+  // 判断一张评估后的 GPU 是否满足全局“最低月净收益”与“排除分叉失效卡”门槛
+  function passGpuFilters(r) {
+    if (state.excludeForkInvalid && r.dev.prl_fork !== "whitelist") return false;
+    if (state.minGpuMonth > 0 && r.netMonth < state.minGpuMonth) return false;
+    return true;
+  }
+
   function renderRoiPer100Card() {
     let pool = [];
     if (state.roiType === "both" || state.roiType === "gpu") {
-      pool.push(...DATA.gpus.map((g) => evaluateDevice(g, true, state.scenario)));
+      pool.push(...DATA.gpus.map((g) => evaluateDevice(g, true, state.scenario)).filter(passGpuFilters));
     }
     if (state.roiType === "both" || state.roiType === "cpu") {
       pool.push(...DATA.cpus.map((c) => evaluateDevice(c, false, state.scenario)));
@@ -462,8 +481,10 @@
       </div>
       <div class="mute" style="font-size:11px;margin-bottom:8px;">
         ${state.roiScope === 'home'
-          ? '已剔除 CMP 纯矿卡、H100/B200/RTX PRO 等数据中心卡、EPYC/Xeon/Threadripper PRO 服务器平台，仅对比普通家庭买得到、插得上的设备。'
-          : '包含 CMP 矿卡、EPYC 洋垃圾、H100/B200 等全部设备。注意：纯矿卡无视频输出且风险极高，服务器平台还需考虑噪音与专用主板内存。'}
+          ? '已剔除 CMP 纯矿卡、H100/B200/RTX PRO 等数据中心卡、EPYC/Xeon/Threadripper PRO 服务器平台。'
+          : '包含 CMP 矿卡、EPYC 洋垃圾、H100/B200 等全部设备。'}
+        ${state.minGpuMonth > 0 ? ` <b class="blue">· 已过滤 GPU 月净 &lt; ¥${state.minGpuMonth}</b>` : ''}
+        ${state.excludeForkInvalid ? ` <b class="green">· 已排除 PRL 分叉失效卡</b>` : ''}
       </div>
       <div style="display:flex;flex-direction:column;gap:7px;">
         ${ranked.map((r, i) => {
@@ -495,7 +516,8 @@
   // ---------------- 总览页面 ----------------
   function renderOverview() {
     const gpusCur = DATA.gpus.map((g) => evaluateDevice(g, true, "current"));
-    const gpusNow = DATA.gpus.map((g) => evaluateDevice(g, true, state.scenario));
+    const gpusNowAll = DATA.gpus.map((g) => evaluateDevice(g, true, state.scenario));
+    const gpusNow = gpusNowAll.filter(passGpuFilters);
     const cpusNow = DATA.cpus.map((c) => evaluateDevice(c, false, state.scenario));
 
     const profitableGpus = gpusNow.filter((x) => x.best && x.best.netDay > 0);
@@ -529,6 +551,7 @@
     const watchRows = watchSlugs
       .map((s) => DATA.gpus.find((g) => g.slug === s))
       .filter(Boolean)
+      .filter((g) => !state.excludeForkInvalid || g.prl_fork === "whitelist")
       .map((g) => {
         const c = evaluateDevice(g, true, "current");
         const f0 = evaluateDevice(g, true, "fork_base");
@@ -750,6 +773,9 @@
     const limit = isGpu ? state.gpuLimit : state.cpuLimit;
 
     let items = rawList.map((d) => evaluateDevice(d, isGpu));
+    if (isGpu) {
+      items = items.filter(passGpuFilters);
+    }
 
     if (search) {
       items = items.filter((r) =>
@@ -862,7 +888,7 @@
         </div>
       </div>
       <div class="mute" style="font-size:11.5px;margin-bottom:8px;">
-        共 <b>${items.length}</b> 款 · 情景：<b>${scenarioLabel(state.scenario)}</b> · 点任意卡片展开全部币种与改价
+        共 <b>${items.length}</b> 款 · 情景：<b>${scenarioLabel(state.scenario)}</b>${isGpu && state.minGpuMonth > 0 ? ` · <b>月净≥¥${state.minGpuMonth}</b>` : ''}${isGpu && state.excludeForkInvalid ? ` · <b class="green">仅白名单</b>` : ''} · 点任意卡片展开全部币种与改价
       </div>
       <div class="dev-list">${listHtml}</div>
       ${items.length > limit ? `<button class="show-more-btn" id="more-${kind}">展开更多（剩余 ${items.length - limit} 款）</button>` : ""}
@@ -1912,6 +1938,8 @@
     document.getElementById("setGpuPlat").value = state.gpuPlatformCost;
     document.getElementById("setCpuPlat").value = state.cpuPlatformCost;
     document.getElementById("setResidual").value = state.residualPct;
+    document.getElementById("setMinGpuMonth").value = state.minGpuMonth;
+    document.getElementById("setExcludeFork").value = state.excludeForkInvalid ? "1" : "0";
     const isCustom = state.presetId === "custom";
     ["setT1", "setT2", "setT3", "setLim1", "setLim2"].forEach((id) => {
       document.getElementById(id).disabled = !isCustom;
@@ -2019,6 +2047,18 @@
       saveState();
       renderActiveTab();
     });
+    document.getElementById("quickMinMonth").addEventListener("change", (e) => {
+      state.minGpuMonth = Math.max(0, Number(e.target.value) || 0);
+      state.gpuLimit = 30;
+      saveState();
+      renderActiveTab();
+    });
+    document.getElementById("btnExcludeFork").addEventListener("click", () => {
+      state.excludeForkInvalid = !state.excludeForkInvalid;
+      state.gpuLimit = 30;
+      saveState();
+      renderActiveTab();
+    });
     // 弹窗
     document.getElementById("btnOpenSettings").addEventListener("click", openSettings);
     document.getElementById("btnCloseSettings").addEventListener("click", closeSettings);
@@ -2047,6 +2087,8 @@
       state.gpuPlatformCost = Math.max(0, Number(document.getElementById("setGpuPlat").value) || 0);
       state.cpuPlatformCost = Math.max(0, Number(document.getElementById("setCpuPlat").value) || 0);
       state.residualPct = Math.max(0, Math.min(90, Number(document.getElementById("setResidual").value) || 0));
+      state.minGpuMonth = Math.max(0, Number(document.getElementById("setMinGpuMonth").value) || 0);
+      state.excludeForkInvalid = document.getElementById("setExcludeFork").value === "1";
       saveState();
       closeSettings();
       renderActiveTab();

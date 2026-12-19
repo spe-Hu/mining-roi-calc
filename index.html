@@ -54,6 +54,14 @@
         <option value="prl_down50">情景：PRL币价腰斩(-50%)</option>
         <option value="prl_up50">情景：PRL币价大涨(+50%)</option>
       </select>
+      <select class="pill-select" id="quickMinMonth" aria-label="GPU最低月净收益门槛">
+        <option value="0">GPU月净：不限</option>
+        <option value="50">GPU月净：≥¥50</option>
+        <option value="100">GPU月净：≥¥100</option>
+        <option value="200">GPU月净：≥¥200</option>
+        <option value="300">GPU月净：≥¥300</option>
+      </select>
+      <button class="chip" id="btnExcludeFork" title="开启后全站仅保留 PRL PIP-3 草案白名单内的 27 款 Hopper/Blackwell 显卡">排除分叉失效卡</button>
     </div>
   </div>
 
@@ -144,6 +152,21 @@
           <label><span>硬件残值折算比例 (%)</span><span class="mute">默认 0% = 保守归零回本</span></label>
           <input class="input num" type="number" id="setResidual" min="0" max="90" step="5" />
           <div class="field-hint">例如填 30% 表示假设挖完还能按买入价 30% 卖二手，只算剩余 70% 净成本的回本天数。</div>
+        </div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label>GPU 最低月净收益 (¥/月)</label>
+            <input class="input num" type="number" id="setMinGpuMonth" min="0" step="10" />
+            <div class="field-hint">如填 50 自动过滤月净利 &lt; ¥50 的鸡肋显卡</div>
+          </div>
+          <div class="field">
+            <label>排除 PRL 分叉失效卡</label>
+            <select class="input" id="setExcludeFork">
+              <option value="0">否（保留全部 163 款）</option>
+              <option value="1">是（仅留 27 款白名单）</option>
+            </select>
+            <div class="field-hint">仅保留 Hopper / Blackwell</div>
+          </div>
         </div>
         <button class="btn btn-primary" id="btnSaveSettings" style="width:100%;justify-content:center;padding:11px;font-size:14px;">保存并重新计算全部 290 款硬件</button>
       </div>
