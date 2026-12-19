@@ -308,7 +308,7 @@
     return "★".repeat(Math.min(5, full)) + "☆".repeat(Math.max(0, 5 - full));
   }
 
-  function buildSparkSVG(series, color, fillAlpha = 0.16) {
+  function buildSparkSVG(series, color, fmtFn = null, fillAlpha = 0.16) {
     if (!series || series.length < 2) {
       return `<svg viewBox="0 0 180 52"><text x="90" y="30" text-anchor="middle" fill="#6b7a94" font-size="10">暂无历史序列</text></svg>`;
     }
@@ -316,7 +316,7 @@
     const min = Math.min(...vals);
     const max = Math.max(...vals);
     const span = max - min || max * 0.1 || 1;
-    const w = 180, h = 48, pad = 3;
+    const w = 180, h = 44, pad = 3;
     const pts = vals.map((v, i) => {
       const x = (i / (vals.length - 1)) * w;
       const y = pad + (1 - (v - min) / span) * (h - pad * 2);
@@ -324,10 +324,13 @@
     });
     const dLine = "M" + pts.map((p) => p.join(",")).join(" L");
     const dArea = `${dLine} L${w},${h} L0,${h} Z`;
+    const rangeHtml = fmtFn
+      ? `<div class="spark-range num"><span>低 ${fmtFn(min)}</span><span>高 ${fmtFn(max)}</span></div>`
+      : "";
     return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
       <path d="${dArea}" fill="${color}" fill-opacity="${fillAlpha}" />
       <path d="${dLine}" fill="none" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke" />
-    </svg>`;
+    </svg>${rangeHtml}`;
   }
 
   // 渲染快捷条
@@ -634,6 +637,7 @@
         </div>
       </div>
     `;
+    bindInteractiveCharts(document.getElementById("page-coin-detail"));
   }
 
   // ---------------- GPU / CPU 列表页面 ----------------
@@ -1054,6 +1058,7 @@
         </div>
       </div>
     `;
+    bindInteractiveCharts(document.getElementById("page-coin-detail"));
   }
 
   // ---------------- 币种波动与风险页面（列表） ----------------
@@ -1110,12 +1115,12 @@
             </div>
             <div class="spark-row">
               <div class="spark-box">
-                <div class="spark-label"><span>30天币价走势</span><span class="num">${c.p_series.length?c.p_series[0][0]+'~'+c.p_series[c.p_series.length-1][0]:''}</span></div>
-                ${buildSparkSVG(c.p_series, pColor)}
+                <div class="spark-label"><span>30天币价(USD)</span><span class="num">${c.p_series.length?c.p_series[0][0]+'~'+c.p_series[c.p_series.length-1][0]:''}</span></div>
+                ${buildSparkSVG(c.p_series, pColor, fmtPriceUsd)}
               </div>
               <div class="spark-box">
                 <div class="spark-label"><span>${c.net_days?c.net_days+'天算力':'全网算力'}</span><span class="num ${c.net_growth_x>2?'amber':c.net_growth_x<0.5?'purple':'green'}">${c.net_growth_x!=null ? c.net_growth_x+'x' : '--'}</span></div>
-                ${buildSparkSVG(c.h_series, hColor)}
+                ${buildSparkSVG(c.h_series, hColor, fmtHash)}
               </div>
             </div>
             <div class="coin-note">${rs.thesis || c.history_note}</div>
@@ -1139,37 +1144,144 @@
   }
 
   // ---------------- 独立币种股票级深度投研子界面 ----------------
-  function buildBigSVG(series, color, logScale = false, fmtFn = fmtPriceUsd) {
+  window.__CHART_REG = {};
+  let __chartSeq = 0;
+
+  function chartPointStatus(idx, rawVals, kind) {
+    const v = rawVals[idx];
+    const maxV = Math.max(...rawVals);
+    const minV = Math.min(...rawVals);
+    const last = rawVals.length - 1;
+    if (v === maxV) return { text: kind === "hash" ? "区间算力峰值" : "区间最高点", cls: "badge-amber" };
+    if (v === minV) return { text: kind === "hash" ? "区间算力低谷" : "区间最低点", cls: "badge-purple" };
+    if (idx === last) return { text: "最新数据", cls: "badge-blue" };
+    const dd = maxV > 0 ? ((v - maxV) / maxV) * 100 : 0;
+    const prev = idx > 0 ? rawVals[idx - 1] : v;
+    if (kind === "hash") {
+      if (v > prev * 1.1) return { text: "算力激增", cls: "badge-amber" };
+      if (v < prev * 0.9) return { text: "算力撤离", cls: "badge-purple" };
+      return { text: "算力震荡", cls: "badge-mute" };
+    }
+    if (dd <= -30) return { text: "深度回撤", cls: "badge-red" };
+    if (v > prev * 1.04) return { text: "阶段反弹", cls: "badge-green" };
+    if (v < prev * 0.96) return { text: "震荡下跌", cls: "badge-red" };
+    return { text: "横盘整理", cls: "badge-mute" };
+  }
+
+  function updateChartAt(wrapEl, idx) {
+    const id = wrapEl.dataset.chartId;
+    const meta = window.__CHART_REG[id];
+    if (!meta) return;
+    const clamped = Math.max(0, Math.min(meta.pts.length - 1, idx));
+    const p = meta.pts[clamped];
+    const v = p.raw;
+    const first = meta.rawVals[0];
+    const peak = meta.maxRaw;
+    const chg = first > 0 ? ((v - first) / first) * 100 : 0;
+    const dd = peak > 0 ? ((v - peak) / peak) * 100 : 0;
+    const st = chartPointStatus(clamped, meta.rawVals, meta.kind);
+
+    const line = wrapEl.querySelector(".cross-line");
+    const dot = wrapEl.querySelector(".cross-dot");
+    const ro = wrapEl.querySelector(".chart-readout");
+    if (line) {
+      line.setAttribute("x1", p.x.toFixed(1));
+      line.setAttribute("x2", p.x.toFixed(1));
+      line.style.display = "block";
+    }
+    if (dot) {
+      dot.setAttribute("cx", p.x.toFixed(1));
+      dot.setAttribute("cy", p.y.toFixed(1));
+      dot.style.display = "block";
+    }
+    if (ro) {
+      const chgCls = chg >= 0 ? "green" : "red";
+      ro.innerHTML = `
+        <span class="num"><b>${p.date}</b> · <b style="color:${meta.color}">${meta.fmtFn(v)}</b></span>
+        <span class="num">较期初 <b class="${chgCls}">${chg>=0?'+':''}${chg.toFixed(1)}%</b> · 较峰值 <b class="${dd<-15?'red':'dim'}">${dd.toFixed(1)}%</b></span>
+        <span class="badge ${st.cls}">${st.text}</span>
+      `;
+    }
+  }
+
+  function bindInteractiveCharts(rootEl) {
+    (rootEl || document).querySelectorAll(".big-chart[data-chart-id]").forEach((wrap) => {
+      const stage = wrap.querySelector(".chart-stage");
+      const meta = window.__CHART_REG[wrap.dataset.chartId];
+      if (!stage || !meta) return;
+      const pick = (clientX) => {
+        const rect = stage.getBoundingClientRect();
+        const svgX = ((clientX - rect.left) / Math.max(rect.width, 1)) * meta.W;
+        const frac = (svgX - meta.padL) / Math.max(meta.plotW, 1);
+        const idx = Math.round(Math.max(0, Math.min(1, frac)) * (meta.pts.length - 1));
+        updateChartAt(wrap, idx);
+      };
+      stage.addEventListener("pointerdown", (e) => pick(e.clientX));
+      stage.addEventListener("pointermove", (e) => {
+        if (e.pointerType === "mouse" || e.buttons > 0) pick(e.clientX);
+      });
+      stage.addEventListener("touchmove", (e) => {
+        if (e.touches && e.touches[0]) pick(e.touches[0].clientX);
+      }, { passive: true });
+      // 默认把竖线停在最新一天，直观展示交互能力
+      updateChartAt(wrap, meta.pts.length - 1);
+    });
+  }
+
+  function buildBigSVG(series, color, logScale = false, fmtFn = fmtPriceUsd, unitLabel = "USD", kind = "price") {
     if (!series || series.length < 2) {
       return `<div class="dim" style="text-align:center;padding:30px 0;font-size:12px;">暂无足够历史序列</div>`;
     }
+    const id = `ch_${++__chartSeq}`;
     const rawVals = series.map((p) => p[1]);
     const vals = logScale ? rawVals.map((v) => Math.log10(Math.max(v, 1e-12))) : rawVals;
     const min = Math.min(...vals);
     const max = Math.max(...vals);
     const span = max - min || 1;
-    const w = 340, h = 116, padT = 14, padB = 10;
+    const W = 360, H = 166, padL = 62, padR = 10, padT = 22, padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
     const pts = vals.map((v, i) => {
-      const x = (i / (vals.length - 1)) * w;
-      const y = padT + (1 - (v - min) / span) * (h - padT - padB);
-      return [x, y, rawVals[i], series[i][0]];
+      const x = padL + (i / (vals.length - 1)) * plotW;
+      const y = padT + (1 - (v - min) / span) * plotH;
+      return { x, y, raw: rawVals[i], date: series[i][0] };
     });
-    const dLine = "M" + pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" L");
-    const dArea = `${dLine} L${w},${h} L0,${h} Z`;
-    const first = pts[0], last = pts[pts.length - 1];
-    const peakPt = pts.reduce((a, b) => (b[2] > a[2] ? b : a), pts[0]);
-    return `<div class="big-chart">
-      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-        <path d="${dArea}" fill="${color}" fill-opacity="0.16" />
-        <path d="${dLine}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" />
-        <circle cx="${peakPt[0].toFixed(1)}" cy="${peakPt[1].toFixed(1)}" r="3.2" fill="#f59e0b" />
-        <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.5" fill="${color}" />
-      </svg>
-      <div class="chart-axis">
-        <span>${first[3]} (${fmtFn(first[2])})</span>
-        <span class="amber">峰值 ${peakPt[3]} (${fmtFn(peakPt[2])})</span>
-        <span>${last[3]} (${fmtFn(last[2])})</span>
+    const dLine = "M" + pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" L");
+    const dArea = `${dLine} L${(padL + plotW).toFixed(1)},${(padT + plotH).toFixed(1)} L${padL.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+    const peakPt = pts.reduce((a, b) => (b.raw > a.raw ? b : a), pts[0]);
+    const midIdx = Math.floor((pts.length - 1) / 2);
+
+    // 3 条 Y 轴水平刻度（顶/中/底），对数图按反对数反算真实值
+    const yTicks = [0, 0.5, 1].map((t) => {
+      const y = padT + t * plotH;
+      const valLog = max - t * span;
+      const realVal = logScale ? Math.pow(10, valLog) : valLog;
+      return { y, label: fmtFn(realVal) };
+    });
+
+    window.__CHART_REG[id] = { pts, rawVals, maxRaw: Math.max(...rawVals), color, fmtFn, kind, W, padL, plotW };
+
+    return `<div class="big-chart" data-chart-id="${id}">
+      <div class="chart-readout"></div>
+      <div class="chart-stage">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+          ${yTicks.map((tk) => `
+            <line x1="${padL}" y1="${tk.y.toFixed(1)}" x2="${padL + plotW}" y2="${tk.y.toFixed(1)}" stroke="#232d3f" stroke-dasharray="3 3" stroke-width="1" />
+            <text x="${padL - 5}" y="${(tk.y + 3.5).toFixed(1)}" text-anchor="end" fill="#8fa0ba" font-size="9.5" font-variant-numeric="tabular-nums">${tk.label}</text>
+          `).join("")}
+          <text x="${padL - 5}" y="10" text-anchor="end" fill="#7d8ea8" font-size="8.5">${unitLabel}</text>
+          <path d="${dArea}" fill="${color}" fill-opacity="0.16" />
+          <path d="${dLine}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" />
+          <circle cx="${peakPt.x.toFixed(1)}" cy="${peakPt.y.toFixed(1)}" r="3.2" fill="#f59e0b" />
+          <line class="cross-line" x1="${pts[pts.length-1].x}" y1="${padT}" x2="${pts[pts.length-1].x}" y2="${padT + plotH}" stroke="#eef2f7" stroke-opacity="0.7" stroke-dasharray="3 2" stroke-width="1.2" />
+          <circle class="cross-dot" cx="${pts[pts.length-1].x}" cy="${pts[pts.length-1].y}" r="4.5" fill="${color}" stroke="#0a0d12" stroke-width="1.5" />
+          <line x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT + plotH}" stroke="#32405a" stroke-width="1" />
+          <text x="${padL}" y="${H - 6}" text-anchor="start" fill="#8fa0ba" font-size="9.5">${pts[0].date}</text>
+          <text x="${(padL + plotW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#8fa0ba" font-size="9.5">${pts[midIdx].date}</text>
+          <text x="${padL + plotW}" y="${H - 6}" text-anchor="end" fill="#8fa0ba" font-size="9.5">${pts[pts.length - 1].date}</text>
+        </svg>
       </div>
+      <div class="chart-hint">↔ 点击或左右滑动图面，竖线查看每日数值与状态</div>
     </div>`;
   }
 
@@ -1302,8 +1414,8 @@
       </div>
 
       ${rs.milestones && rs.milestones.length >= 2 ? `<div class="card">
-        <div class="card-title"><span>长期历史周期关键锚点（对数坐标）</span><small>看清跨越牛熊的位置</small></div>
-        ${buildBigSVG(rs.milestones, "#8b5cf6", true)}
+        <div class="card-title"><span>长期历史周期关键锚点（对数坐标 · 美元）</span><small>看清跨越牛熊的位置</small></div>
+        ${buildBigSVG(rs.milestones, "#8b5cf6", true, fmtPriceUsd, "USD(对数)", "price")}
         <div class="detail-grid" style="margin-top:8px;margin-bottom:0;">
           <div class="mini-stat"><span class="mute">历史最高 (ATH)</span><b class="amber">${rs.ath || '--'}</b></div>
           <div class="mini-stat"><span class="mute">历史最低 (ATL)</span><b>${rs.atl || '--'}</b></div>
@@ -1313,12 +1425,12 @@
 
       <div class="grid-2">
         <div class="card">
-          <div class="card-title"><span>近 30 天真实币价走势</span><small>年化波动 ${c.ann_vol!=null?c.ann_vol+'%':'--'} · 回撤 ${c.mdd_30d!=null?c.mdd_30d+'%':'--'}</small></div>
-          ${buildBigSVG(c.p_series, pColor, false)}
+          <div class="card-title"><span>近 30 天真实币价走势（USD）</span><small>年化波动 ${c.ann_vol!=null?c.ann_vol+'%':'--'} · 回撤 ${c.mdd_30d!=null?c.mdd_30d+'%':'--'}</small></div>
+          ${buildBigSVG(c.p_series, pColor, false, fmtPriceUsd, "USD", "price")}
         </div>
         <div class="card">
           <div class="card-title"><span>${c.net_days ? c.net_days + ' 天全网算力走势' : '全网算力'}</span><small>期初期末比 ${c.net_growth_x!=null?c.net_growth_x+'x':'--'}</small></div>
-          ${buildBigSVG(c.h_series, c.net_growth_x > 2 ? "#f59e0b" : c.net_growth_x < 0.5 ? "#8b5cf6" : "#3b82f6", false, fmtHash)}
+          ${buildBigSVG(c.h_series, c.net_growth_x > 2 ? "#f59e0b" : c.net_growth_x < 0.5 ? "#8b5cf6" : "#3b82f6", false, fmtHash, "算力", "hash")}
           <div class="mute" style="font-size:10.5px;margin-top:4px;">算力越猛涨（如 PRL 8.59x），单张卡每日分到的币越少；老币算力锐减（0.1x）说明一旦算力回流将遭暴击。</div>
         </div>
       </div>
@@ -1396,6 +1508,7 @@
         </div>
       </div>
     `;
+    bindInteractiveCharts(document.getElementById("page-coin-detail"));
   }
 
   // ---------------- PRL 硬分叉深度强解释专栏 ----------------
