@@ -733,8 +733,16 @@
 
     document.getElementById(pageId).innerHTML = `
       ${!isGpu ? `<div class="alert alert-info">
-        <div class="alert-title">💡 CPU 挖矿成本提示</div>
-        <div>PC 桌面/服务器 CPU 已自动计入平台功耗 <b>+${state.cpuOverheadW}W</b> 与主板/内存/散热分摊 <b>¥${state.cpuPlatformCost}</b>；<b>Apple M 系列与补录移动端/AI 迷你主机</b>按整机口径计，不重复叠加。注：Kryptex 原库基本不收录 x86 笔记本 U，已基于 XMRig 实测额外补录 12 款（7945HX/9955HX/AI Max+ 395/HX 370/AI 7 350/Ryzen 7 250 等）。</div>
+        <div class="alert-title">💡 CPU 成本口径 & 单/双通道实测差距总览</div>
+        <div style="margin-bottom:6px;">
+          PC 桌面/服务器 CPU 已计入平台功耗 <b>+${state.cpuOverheadW}W</b> 与主板/内存/散热分摊 <b>¥${state.cpuPlatformCost}</b>；<b>Apple M 系列与补录移动端/AI 迷你主机</b>按整机口径计。
+        </div>
+        <div style="padding:7px 9px;background:rgba(10,13,18,0.45);border-radius:8px;font-size:11.5px;line-height:1.6;">
+          <b class="amber">实测影响速查（注：Kryptex 原库无单双条字段，以下基于 XMRig 官方文档与实测基准）：</b><br/>
+          • <b>单条 vs 双条内存（Ryzen/Intel）：</b>单通道 DDR4 上限仅 ~4-6 KH/s，单条比双条暴跌 <b class="red">30% ~ 50%</b>！<br/>
+          • <b>EPYC 多通道不满：</b>8/12 通道只插 1~2 条直接掉 <b class="red">50% ~ 70%+</b>！<br/>
+          • <b>XMRig 必开调试：</b>Huge Pages <b>+20~30%</b> ｜ MSR Mod <b>+5~15%</b> ｜ Linux 1GB Pages <b>+1~3%</b> ｜ PBO 负压限功耗可降耗 <b>20%+</b>（点开任意 CPU 卡片看该型号专属方案）。
+        </div>
       </div>` : ""}
       <div class="filter-bar">
         <div class="search-row">
@@ -881,6 +889,18 @@
           <div class="mini-stat"><span class="mute">每度电产值（毛收）</span><b class="num blue">¥${r.effPerKwh.toFixed(2)} / 度</b></div>
         </div>
         ${forkNote}
+        ${!isGpu ? (() => {
+          const tg = getCpuTuningGuide(d);
+          return `<div class="mini-stat" style="margin-bottom:10px;border-color:rgba(59,130,246,0.35);background:rgba(59,130,246,0.06);line-height:1.65;font-size:11.5px;">
+            <span class="blue" style="font-weight:700;display:block;margin-bottom:4px;">⚙ 该 CPU 内存通道实测影响 & 超频/调试方案</span>
+            <style>.tune-inline b{display:inline!important;font-size:inherit!important;margin:0!important;}</style>
+            <div class="tune-inline"><b>• 内存通道（${tg.ramTitle}）：</b>${tg.ramDrop}</div>
+            <div class="tune-inline"><b>• 线程与三缓：</b>${tg.thrHint}</div>
+            <div class="tune-inline"><b>• 内存频率/时序：</b>${tg.memTune}</div>
+            <div class="tune-inline"><b>• 降压 / 超频策略：</b>${tg.ocTune}</div>
+            <div class="tune-inline"><b>• XMRig 系统调试：</b>${tg.xmrigTune}</div>
+          </div>`;
+        })() : ""}
         <div style="overflow-x:auto;">
           <table class="coin-table">
             <thead><tr><th>币种 / 算法</th><th>算力</th><th>卡功耗</th><th>日毛收</th><th>日净利</th></tr></thead>
@@ -1061,7 +1081,86 @@
     bindInteractiveCharts(document.getElementById("page-coin-detail"));
   }
 
-  // ---------------- 币种波动与风险页面（列表） ----------------
+  // 根据 CPU 架构、L3 缓存与平台动态生成内存通道实测影响与 XMRig 调优建议
+  function getCpuTuningGuide(dev) {
+    const n = (dev.name || "").toUpperCase();
+    const sock = (dev.socket || "").toUpperCase();
+    const isApple = dev.vendor === "Apple";
+    const isEpyc = n.includes("EPYC") || sock.includes("SP3") || sock.includes("SP5") || sock.includes("TR");
+    const isThreadripper = n.includes("THREADRIPPER");
+    const isMobile = !!dev.is_mobile || /HX|HS|BC-250/i.test(n);
+    const isAmd = dev.vendor === "AMD";
+    const isAm5 = sock.includes("AM5") || /7\d{3}|9\d{3}/.test(n) && isAmd && !isEpyc && !isMobile;
+
+    // 计算理论最佳 RandomX 线程上限（每线程约需 2MB L3 缓存）
+    const l3Match = String(dev.l3 || "").match(/(\d+(?:\.\d+)?)\s*MB/i);
+    const l3Mb = l3Match ? parseFloat(l3Match[1]) : 0;
+    const thrNum = parseInt(dev.threads, 10) || 0;
+    const idealThr = l3Mb > 0 && thrNum > 0 ? Math.min(thrNum, Math.max(1, Math.floor(l3Mb / 2))) : (thrNum || null);
+    const thrHint = l3Mb > 0
+      ? `L3 ${l3Mb}MB ÷ 2MB = ${Math.floor(l3Mb / 2)} 线程上限 → 建议运行 <b>${idealThr} 线程</b>${idealThr < thrNum ? '（受三缓限制，开满反而降效）' : '（三缓充足，可吃满逻辑线程）'}`
+      : `按 XMRig 默认自动分配（确保每线程至少 2MB 缓存）`;
+
+    if (isApple) {
+      return {
+        ramTitle: "板载统一内存（无单/双条插拔）",
+        ramDrop: "出厂焊死高带宽 UMA，不存在插单条损失；但请关闭浏览器/LLM 等抢带宽后台。",
+        memTune: "M 系列依赖片上统一内存带宽（如 M6 约 170~200 GB/s），无需 XMP/时序调试。",
+        ocTune: "不可超频/调压；建议插电并开启高性能模式，笔记本/Mac mini 垫高散热防降频。",
+        xmrigTune: "使用原生 arm64 编译版 XMRig；想追求更高 H/s/W 可手动只绑定性能大核（P-core）。",
+        thrHint: "Apple 统一内存架构无独立大三缓公式，通常以性能核数为甜点线程数。",
+      };
+    }
+    if (isEpyc || isThreadripper) {
+      const ch = sock.includes("SP5") || n.includes("9654") || n.includes("9754") || n.includes("9554") ? "12 通道 DDR5" : "8 通道 DDR4";
+      return {
+        ramTitle: `服务器多通道（目标：插满 ${ch}）`,
+        ramDrop: "实测若只插 1~2 条内存，算力暴跌 <b>50% ~ 70%+</b>（甚至跑不过普通桌面 Ryzen）！务必每通道至少 1 条 RDIMM。",
+        memTune: ch.includes("DDR5") ? "插满 12 通道 DDR5-4800+ ECC，BIOS 开启 NUMA/NPS=4 降低跨 CCD 延迟。" : "插满 8 通道 DDR4-3200 ECC（7K62/7742 必做），开启 NPS=4 避免跨节点抢带宽。",
+        ocTune: "服务器主板通常锁定电压，无法常规超频；重点在 <b>IPMI/BMC 拉高风扇转速控温</b>，防止满载降频。",
+        xmrigTune: "Linux 强烈建议开启 <b>1GB Pages</b>（+1~3%）与每 NUMA 节点 1280 <b>Huge Pages</b>（+20~30%）+ <b>MSR Mod</b>（+5~15%）。",
+        thrHint,
+      };
+    }
+    if (isMobile) {
+      const isSoldered = /AI MAX|AI 9|AI 7|AI 5|RYZEN 7 250|8945HS|7940HS/i.test(n);
+      return {
+        ramTitle: isSoldered ? "轻薄/迷你主机（多数板载 LPDDR5X 双/四通道）" : "笔记本/MoDT 双通道（务必插 2 条同规格）",
+        ramDrop: isSoldered
+          ? "若为可换内存的迷你主机，单条相比双条实测掉 <b>30% ~ 45%</b>；板载 LPDDR5X 尽量选高频高带宽版。"
+          : "实测单条内存比双条算力暴跌 <b>30% ~ 50%</b>（单 DDR4/5 通道喂不饱 16C/24C）！强烈建议双条 DDR5-5200/5600。",
+        memTune: "尽量上低 CL 双通道内存（如 DDR5-5600 CL40 或更低）；部分迷你主机 BIOS 支持调小参可再涨 3~8%。",
+        ocTune: isAmd
+          ? "<b>别盲拉定频超频！</b>用 BIOS 或 <b>UXTU</b> 设功耗墙/温度墙（如 7945HX 压在 65~90W）并尝试全核负压 <b>CO -15 ~ -25</b>，能显著提升 H/s/W。"
+          : "Intel HX 建议用 ThrottleStop/XTU 降压（-50~-100mV）并限制 PL1/PL2，避免长期 100°C 撞墙掉频。",
+        xmrigTune: "Windows 先关 VBS/内存完整性/Secure Boot 再以管理员运行 XMRig，确保 <b>huge pages 100%</b>（+20~30%）和 <b>MSR mod</b> 生效（+5~15%）。",
+        thrHint,
+      };
+    }
+    if (isAmd) {
+      return {
+        ramTitle: isAm5 ? "AM5 双通道 DDR5（必插 2 条，走 2/4 槽）" : "AM4 双通道 DDR4（必插 2 条，走 2/4 槽）",
+        ramDrop: "XMRig 实测单条内存仅约 4~6 KH/s 上限；<b>单条相比双条算力暴跌 30% ~ 50%</b>（多核越明显，绝不可省一根内存）。",
+        memTune: isAm5
+          ? "目标 <b>DDR5-6000 CL30</b>（FCLK 2000~2133 同步 + 收紧 tRFC/次级小参），比默频 4800 算力可高 <b>10% ~ 20%</b>。"
+          : "目标 <b>DDR4-3600 CL16/CL14</b>，保持 <b>FCLK=1800（1:1 同步）</b>，压低 tCL/tRFC 收益极明显。",
+        ocTune: "<b>核心策略是降压而非盲目超频：</b>开启 PBO + <b>Curve Optimizer 全核 -15 ~ -30</b>，适当限制 PPT（如 7950X 限 170~200W / 开启 ECO 模式），保留 ~98% 算力但省电 20%+、低温 10~15°C。",
+        xmrigTune: "关闭 Secure Boot 与 Win 内存完整性/VBS，管理员运行确保 <b>Huge Pages 100%</b>（+20~30%）+ <b>MSR Mod</b>（+5~15%）；Linux 可再开 <b>1GB Pages</b>（+1~3%）。",
+        thrHint,
+      };
+    }
+    // Intel 桌面/大小核
+    return {
+      ramTitle: "Intel 双通道（必插 2 条，走 2/4 槽）",
+      ramDrop: "实测单条相比双条算力下降 <b>25% ~ 40%</b>；务必开启 XMP，降低内存延迟比单纯拉高 CPU 频率更有效。",
+      memTune: "DDR4 建议 ≥3600 CL16，DDR5 建议 ≥6000 CL30，开启 Gear 1（DDR4）/ 收紧 tCL 与 tRFC。",
+      ocTune: "12/13/14 代建议轻微降压（-50~-80mV）+ 限制 PL1/PL2 功率墙（避免高功耗撞墙吃三档电费）；务必刷最新微码 BIOS。",
+      xmrigTune: "关 VBS/核心隔离 + 管理员跑 XMRig 启用 <b>Huge Pages</b>（+20~30%）与 <b>MSR Mod</b>（+5~15%）。",
+      thrHint,
+    };
+  }
+
+  // 根据 CPU 架构、L3 缓存与平台动态生成内存通道实测影响与 XMRig 调优建议 结束
   function renderCoinsPage() {
     const RESEARCH = window.COIN_RESEARCH || {};
     const coins = Object.values(DATA.coins).filter((c) => {
