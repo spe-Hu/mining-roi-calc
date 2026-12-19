@@ -613,7 +613,9 @@ html, body {
   font-weight: 600;
   cursor: pointer;
 }
-.bnav-btn .ico { font-size: 18px; line-height: 1; }
+.bnav-btn .ico { font-size: 18px; line-height: 1; display: grid; place-items: center; height: 22px; }
+.bnav-btn .ico svg { width: 19px; height: 19px; display: block; }
+.apple-ico { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; fill: currentColor; flex-shrink: 0; }
 .bnav-btn.active { color: var(--accent); }
 
 /* 参数抽屉 Modal */
