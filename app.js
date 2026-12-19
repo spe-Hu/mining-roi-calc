@@ -1,6 +1,7 @@
 (() => {
   const DATA = window.MINING_DATA;
   const STORAGE_KEY = "mining_roi_calc_state_v1";
+  const APPLE_SVG = `<svg class="apple-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/></svg>`;
 
   const DEFAULT_STATE = {
     tab: "overview",
@@ -455,7 +456,7 @@
           <p style="margin:0 0 6px;"><b class="red">1. 中国居民阶梯电价杀伤力极强：</b>一台 300W 显卡24小时运行，每月耗电约 <b>216 度</b>。若家庭日常已用 ${state.baseKwh} 度，挖矿用电几乎全部落在第二档（¥${tier.t2}/度）甚至第三档（¥${tier.t3}/度），远高于一档价。</p>
           <p style="margin:0 0 6px;"><b class="amber">2. “回本神卡”高度依赖 PRL：</b>CMP 50HX/90HX、RTX 2080 Ti、RTX 3070/3080 看似回本只要 100~300 天，但它们全在 PIP-3 白名单外。一旦硬分叉落地，切到 QTC/CFX/XEL 后收益骤降；且老币一年来算力已流失 84%~92%，回流踩踏会导致大部分老卡瞬间变“电费负资产”。</p>
           <p style="margin:0 0 6px;"><b class="blue">3. 白名单新卡也不等于稳赚：</b>RTX 5090 D（国内新卡 ¥3.9 万/二手 ¥2.9 万）、RTX 5080（¥1.5 万/¥1.2 万）虽在白名单内，但受 2026 年显存涨价影响硬件成本极高，静态回本普遍在 <b>3~10 年</b>，远远跑不过显卡贬值与币价波动。</p>
-          <p style="margin:0;"><b class="green">4. CPU（XMR）反而是最稳锚点，但绝对收益极低：</b>门罗币 XMR 市值 $${(xmrCoin.market_cap_usd/1e9).toFixed(1)}B、全年全网算力 <b>${xmrCoin.net_growth_x}x</b> 几乎不变，是全场最稳的 PoW 币种；但单颗家用 Ryzen 9 日净利仅几毛到几元。<b>Apple M 系列（含 2026-11 新上的 M6）</b>能效全球顶尖（200+ H/s/W），但整机太贵、静态回本普遍 35~100+ 年 → <a href="javascript:void(0)" onclick="window.__switchTab('apple')" style="color:var(--accent);font-weight:700;">查看  M系列/M6 专项对比</a>。</p>
+          <p style="margin:0;"><b class="green">4. CPU（XMR）反而是最稳锚点，但绝对收益极低：</b>门罗币 XMR 市值 $${(xmrCoin.market_cap_usd/1e9).toFixed(1)}B、全年全网算力 <b>${xmrCoin.net_growth_x}x</b> 几乎不变，是全场最稳的 PoW 币种；但单颗家用 Ryzen 9 日净利仅几毛到几元。<b>Apple M 系列（含 2026-11 新上的 M6）</b>能效全球顶尖（200+ H/s/W），但整机太贵、静态回本普遍 28~100+ 年 → <a href="javascript:void(0)" onclick="window.__switchTab('apple')" style="color:var(--accent);font-weight:700;">查看 ${APPLE_SVG} M系列/M6 专项对比</a>。</p>
         </div>
       </div>
 
@@ -469,6 +470,7 @@
             <thead>
               <tr>
                 <th>显卡（架构 / 状态）</th>
+                <th>算力</th>
                 <th>参考价</th>
                 <th>现状</th>
                 <th>分叉·次优币</th>
@@ -486,6 +488,7 @@
                     <b>${g.name.replace("GeForce ", "")}</b>
                     <div>${wl ? '<span class="badge badge-green">白名单内</span>' : '<span class="badge badge-red">将排除</span>'} <span class="mute" style="font-size:10px;">${g.arch.split("-")[0]}</span></div>
                   </td>
+                  <td class="num blue" style="font-weight:600;">${fmtHash(c.best.h)}<div style="font-size:9.5px;color:var(--text-mute)">${c.best.t}</div></td>
                   <td class="num">${fmtCny(c.totalCapex)}</td>
                   ${cell(c)}
                   ${cell(f0)}
@@ -507,7 +510,7 @@
             const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxRev) * 100));
             return `<div class="bar-row">
               <div class="bar-head">
-                <span class="bar-name">${r.dev.name.replace("GeForce ", "")} <span class="badge ${r.dev.prl_fork==='whitelist'?'badge-green':'badge-red'}" style="padding:1px 5px;font-size:9.5px;">${r.dev.prl_fork==='whitelist'?'WL':'排除'}</span></span>
+                <span class="bar-name">${r.dev.name.replace("GeForce ", "")} <span class="mute" style="font-size:10px;">${fmtHash(r.best.h)}</span> <span class="badge ${r.dev.prl_fork==='whitelist'?'badge-green':'badge-red'}" style="padding:1px 5px;font-size:9.5px;">${r.dev.prl_fork==='whitelist'?'WL':'排除'}</span></span>
                 <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
               </div>
               <div class="bar-track" title="总收益 ${fmtCny(r.best.revCny)} / 净利 ${fmtCny(r.best.netDay)}">
@@ -526,7 +529,7 @@
             const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxCpuRev) * 100));
             return `<div class="bar-row">
               <div class="bar-head">
-                <span class="bar-name">${r.dev.name}</span>
+                <span class="bar-name">${r.dev.name} <span class="mute" style="font-size:10px;">${fmtHash(r.best.h)}</span></span>
                 <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
               </div>
               <div class="bar-track">
@@ -643,7 +646,7 @@
           ["all", `全部 (${DATA.cpus.length})`],
           ["cn", "国内实调研价"],
           ["profit", "仅正收益"],
-          ["apple", " Apple M"],
+          ["apple", "Apple M"],
           ["mobile", "📱 移动端/AI"],
           ["ryzen", "Ryzen"],
           ["epyc", "EPYC"],
@@ -769,7 +772,7 @@
           </div>
           <div class="dev-profit-box">
             <div class="dev-profit-main num ${b.netDay >= 0 ? 'green' : 'red'}">${fmtCny(b.netDay, true)}<span style="font-size:10.5px;font-weight:500;">/天</span></div>
-            <div class="dev-profit-sub num">毛收 ${fmtCny(b.revCny)} · ${b.t}</div>
+            <div class="dev-profit-sub num"><b class="blue">${fmtHash(b.h)}</b> · ${b.t} · 毛 ${fmtCny(b.revCny)}</div>
           </div>
         </div>
         <div class="dev-metrics">
@@ -825,7 +828,7 @@
       return hb - ha;
     });
 
-    const refSlugs = ["ryzen-5-3600", "ryzen-9-5950x", "ryzen-9-9950x", "epyc-7k62", "epyc-7742"];
+    const refSlugs = ["ryzen-5-3600", "ryzen-9-5950x", "ryzen-9-7945hx", "ryzen-9-9955hx", "ryzen-9-9950x", "epyc-7k62", "epyc-7742"];
     const refPc = refSlugs.map((s) => DATA.cpus.find((c) => c.slug === s)).filter(Boolean).map((c) => evaluateDevice(c, false));
 
     const m6_12 = appleAll.find((r) => r.dev.slug === "apple-m6-12c");
@@ -833,7 +836,7 @@
     const m4_base = appleAll.find((r) => r.dev.slug === "apple-m4");
     const m3_ultra = appleAll.find((r) => r.dev.slug === "apple-m3-ultra");
 
-    // 能效榜（H/s/W）：Apple vs PC 整机功耗
+    // 能效榜（H/s/W） & 绝对算力榜（KH/s）：Apple vs PC 桌面/服务器/移动
     const effCompare = [...appleAll.filter((r) => ["apple-m6-10c", "apple-m6-12c", "apple-m4", "apple-m5", "apple-m4-pro", "apple-m2-ultra", "apple-m3-ultra"].includes(r.dev.slug)), ...refPc]
       .map((r) => {
         const xmr = r.coins.find((x) => x.t === "XMR") || r.best;
@@ -841,7 +844,9 @@
         return { r, xmr, hpw };
       })
       .sort((a, b) => b.hpw - a.hpw);
+    const hashCompare = [...effCompare].sort((a, b) => b.xmr.h - a.xmr.h);
     const maxHpw = Math.max(...effCompare.map((x) => x.hpw), 1);
+    const maxHash = Math.max(...hashCompare.map((x) => x.xmr.h), 1);
 
     const fmtYears = (days) => {
       if (!isFinite(days) || days <= 0) return "亏损不回本";
@@ -870,13 +875,13 @@
     const tier = getTier();
     document.getElementById("page-apple").innerHTML = `
       <div class="alert alert-info">
-        <div class="alert-title"> Apple M6 在挖矿体系中的真实位置</div>
+        <div class="alert-title">${APPLE_SVG} Apple M6 在挖矿体系中的真实位置</div>
         <div>
           <b>2026年11月6日上市的 Apple M6（台积电 2nm N2）</b>仅推出了基础版（<b>无 M6 Pro / Max / Ultra</b>），搭载于 24\" iMac（10核/12核，国行 <b>¥12,499 起</b>）和 14\" MacBook Pro（12核 CPU/12核 GPU，国行 <b>¥15,999 起</b>），统一内存带宽 170~200 GB/s。<br/>
-          <b>核心结论：能效断档第一，但绝对算力极低，静态回本 35~100+ 年。</b>Apple 芯片买来<b>绝不可能靠挖矿回本</b>，仅适合本来就开着干活/跑本地 AI 时顺带挂 XMR 补贴一点零花钱。
+          <b>核心结论：能效第一梯队，但绝对算力极低，静态回本 28~100+ 年。</b>Apple 芯片买来<b>绝不可能靠挖矿回本</b>，仅适合本来就开着干活/跑本地 AI 时顺带挂 XMR 补贴一点零花钱。
         </div>
         <div class="alert-tags">
-          <span class="badge badge-green">M6 能效 ~200 H/s/W（全球顶尖）</span>
+          <span class="badge badge-green">M6 能效 ~200 H/s/W（顶尖梯队）</span>
           <span class="badge badge-amber">算力 ≈ 二手 R5 3600 (¥320) 的 75%</span>
           <span class="badge badge-red">M6 回本 ${m6_12 ? fmtYears(m6_12.paybackDays) : '--'}（含电费）</span>
         </div>
@@ -905,23 +910,41 @@
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-title"><span>每瓦能效硬碰硬（XMR RandomX · H/s ÷ W）</span><small>Apple 唯一赢麻的维度</small></div>
-        ${effCompare.map(({ r, xmr, hpw }) => {
-          const isApple = r.dev.vendor === "Apple";
-          const pct = Math.max(4, (hpw / maxHpw) * 100);
-          return `<div class="bar-row">
-            <div class="bar-head">
-              <span class="bar-name">${isApple ? ' ' : ''}${r.dev.name} <span class="mute" style="font-size:10.5px;">(${(xmr.h/1000).toFixed(1)} KH/s · ${xmr.totalW}W)</span></span>
-              <span class="num"><b>${hpw.toFixed(0)}</b> H/s/W</span>
-            </div>
-            <div class="bar-track">
-              <div class="bar-fill" style="width:${pct}%;background:${r.dev.slug.startsWith('apple-m6') ? 'var(--green)' : isApple ? 'var(--purple)' : 'var(--accent)'};"></div>
-            </div>
-          </div>`;
-        }).join("")}
-        <div class="mute" style="font-size:11px;margin-top:6px;">
-          公平口径说明：Apple M 系列为 SoC 整机一体化，不再叠加 PC 额外平台功耗（+${state.cpuOverheadW}W）与平台成本（+¥${state.cpuPlatformCost}）；x86 参照组按你的当前参数计入平台开销。
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title"><span>绝对算力硬碰硬（XMR RandomX）</span><small>Apple 被 x86 全面碾压</small></div>
+          ${hashCompare.map(({ r, xmr }) => {
+            const isApple = r.dev.vendor === "Apple";
+            const pct = Math.max(4, (xmr.h / maxHash) * 100);
+            return `<div class="bar-row">
+              <div class="bar-head">
+                <span class="bar-name">${isApple ? APPLE_SVG + ' ' : ''}${r.dev.name}</span>
+                <span class="num"><b>${(xmr.h/1000).toFixed(2)}</b> KH/s</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${pct}%;background:${r.dev.slug.startsWith('apple-m6') ? 'var(--amber)' : isApple ? 'var(--purple)' : 'var(--accent)'};"></div>
+              </div>
+            </div>`;
+          }).join("")}
+        </div>
+        <div class="card">
+          <div class="card-title"><span>每瓦能效硬碰硬（H/s ÷ W）</span><small>M6 与 7945HX 领跑第一梯队</small></div>
+          ${effCompare.map(({ r, xmr, hpw }) => {
+            const isApple = r.dev.vendor === "Apple";
+            const pct = Math.max(4, (hpw / maxHpw) * 100);
+            return `<div class="bar-row">
+              <div class="bar-head">
+                <span class="bar-name">${isApple ? APPLE_SVG + ' ' : ''}${r.dev.name} <span class="mute" style="font-size:10.5px;">(${xmr.totalW}W)</span></span>
+                <span class="num"><b>${hpw.toFixed(0)}</b> H/s/W</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${pct}%;background:${r.dev.slug.startsWith('apple-m6') ? 'var(--green)' : isApple ? 'var(--purple)' : 'var(--accent)'};"></div>
+              </div>
+            </div>`;
+          }).join("")}
+          <div class="mute" style="font-size:11px;margin-top:6px;">
+            公平口径：Apple M 系列与移动 HX 按整机 SoC 功耗计，不叠加塔式主板额外 +${state.cpuOverheadW}W / +¥${state.cpuPlatformCost}；桌面/服务器 x86 按当前参数计入。
+          </div>
         </div>
       </div>
 
