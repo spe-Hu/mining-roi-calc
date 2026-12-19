@@ -11,7 +11,7 @@
 普通挖矿收益榜单只给毛收益或单档电价，严重低估了三个真实变量：中国居民阶梯电价（24h 运行极易打满二/三档）、2026 年国内硬件真实溢价、以及 PRL 虹吸 84%~92% 算力背景下 PIP-3 硬分叉带来的老卡出局与踩踏风险。需要一个手机上随时能打开、改参数即重算的投研计算器。
 
 ## 当前状态
-🟢 doing。已完成数据抓取、定价调研、静态站点开发、逻辑校验与 GitHub Pages 部署。详细调研笔记见 [docs/research.md](docs/research.md)。
+🟢 doing。已完成数据抓取、定价调研、静态站点开发、手机端 Playwright 视觉与计算校验，并已部署到 GitHub Pages：**https://spe-hu.github.io/mining-roi-calc/** 。详细调研笔记见 [docs/research.md](docs/research.md)。
 
 ## 下一步
 1. 如需刷新最新 Kryptex 快照：运行 `python3 scripts/build_data.py` 后提交并推送到 GitHub Pages 分支
