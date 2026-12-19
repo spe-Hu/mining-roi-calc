@@ -140,9 +140,9 @@
   function evaluateDevice(dev, isGpu, scenarioOverride) {
     const sc = scenarioOverride || state.scenario;
     const tier = getTier();
-    const isAppleSoc = !isGpu && dev.vendor === "Apple";
-    const overheadW = isGpu ? state.gpuOverheadW : (isAppleSoc ? 0 : state.cpuOverheadW);
-    const platformCost = isGpu ? state.gpuPlatformCost : (isAppleSoc ? 0 : state.cpuPlatformCost);
+    const isIntegrated = !isGpu && (dev.vendor === "Apple" || dev.is_mobile);
+    const overheadW = isGpu ? state.gpuOverheadW : (isIntegrated ? 0 : state.cpuOverheadW);
+    const platformCost = isGpu ? state.gpuPlatformCost : (isIntegrated ? 0 : state.cpuPlatformCost);
     const priceInfo = getDevicePrice(dev);
     const totalCapex = priceInfo.price + platformCost;
     const atRisk = totalCapex * (1 - state.residualPct / 100);
@@ -606,6 +606,7 @@
         if (filter === "epyc") return n.includes("EPYC");
         if (filter === "intel") return r.dev.vendor === "Intel";
         if (filter === "apple") return r.dev.vendor === "Apple";
+        if (filter === "mobile") return !!r.dev.is_mobile || /HX|HS|BC-250/i.test(n);
       }
       return true;
     });
@@ -643,6 +644,7 @@
           ["cn", "国内实调研价"],
           ["profit", "仅正收益"],
           ["apple", " Apple M"],
+          ["mobile", "📱 移动端/AI"],
           ["ryzen", "Ryzen"],
           ["epyc", "EPYC"],
           ["intel", "Intel"],
@@ -658,7 +660,7 @@
     document.getElementById(pageId).innerHTML = `
       ${!isGpu ? `<div class="alert alert-info">
         <div class="alert-title">💡 CPU 挖矿成本提示</div>
-        <div>PC CPU 已自动计入平台功耗 <b>+${state.cpuOverheadW}W</b> 与主板/内存/散热分摊 <b>¥${state.cpuPlatformCost}</b>（可在右上角「参数」随时改 0）；<b>Apple M 系列</b>按 SoC 整机口径计，不再叠加额外平台功耗与成本。</div>
+        <div>PC 桌面/服务器 CPU 已自动计入平台功耗 <b>+${state.cpuOverheadW}W</b> 与主板/内存/散热分摊 <b>¥${state.cpuPlatformCost}</b>；<b>Apple M 系列与补录移动端/AI 迷你主机</b>按整机口径计，不重复叠加。注：Kryptex 原库基本不收录 x86 笔记本 U，已基于 XMRig 实测额外补录 12 款（7945HX/9955HX/AI Max+ 395/HX 370/AI 7 350/Ryzen 7 250 等）。</div>
       </div>` : ""}
       <div class="filter-bar">
         <div class="search-row">
