@@ -958,3 +958,168 @@ html, body {
     padding: 7px 6px;
   }
 }
+
+/* 统一改价胶囊与价格管理面板 */
+.chip-price {
+  border-color: rgba(139, 92, 246, 0.45);
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.12);
+}
+.chip-price.has-custom {
+  border-color: var(--purple);
+  background: var(--purple);
+  color: #fff;
+}
+.price-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: inherit;
+  font-weight: 700;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  line-height: 1.35;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s;
+}
+.price-pill:hover, .price-pill:active {
+  border-color: var(--purple);
+  background: rgba(139, 92, 246, 0.16);
+}
+.price-pill.is-custom {
+  border-style: solid;
+  border-color: rgba(139, 92, 246, 0.7);
+  background: rgba(139, 92, 246, 0.18);
+  color: #ddd6fe;
+}
+.price-pill .edit-ico {
+  font-size: 10px;
+  opacity: 0.72;
+  font-weight: 400;
+}
+.price-sub-plat {
+  display: block;
+  font-size: 9.5px;
+  color: var(--text-mute);
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.modal-sheet-tall {
+  max-height: 90vh;
+}
+.pm-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--card);
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.pm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pm-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 7px 9px;
+}
+.pm-row.is-custom {
+  border-color: rgba(139, 92, 246, 0.55);
+  background: rgba(139, 92, 246, 0.08);
+}
+.pm-info {
+  min-width: 0;
+  flex: 1;
+}
+.pm-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pm-ref {
+  font-size: 10px;
+  color: var(--text-mute);
+  margin-top: 1px;
+}
+.pm-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.pm-input {
+  width: 78px;
+  padding: 5px 6px;
+  font-size: 12.5px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pm-input:focus {
+  outline: none;
+  border-color: var(--purple);
+}
+.pe-summary {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 11px;
+  margin-bottom: 10px;
+}
+.pe-quick-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.pm-io-area {
+  width: 100%;
+  min-height: 70px;
+  margin-top: 6px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.toast-msg {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--nav-h) + 14px);
+  transform: translateX(-50%);
+  background: rgba(139, 92, 246, 0.96);
+  color: #fff;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  z-index: 90;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  white-space: nowrap;
+}
+@media (min-width: 820px) {
+  .toast-msg { bottom: 24px; }
+}
