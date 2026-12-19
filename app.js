@@ -76,12 +76,12 @@
     gpuSearch: "",
     gpuFilter: "all", // all | cn | whitelist | excluded | rtx50 | rtx40 | rtx30 | cmp | amd | profit
     gpuSort: "payback", // payback | netDay | grossDay | roiYear | price | eff
-    gpuLimit: 30,
+    gpuLimit: 500,
     // CPU 筛选
     cpuSearch: "",
     cpuFilter: "all", // all | cn | ryzen | epyc | intel | profit
     cpuSort: "payback",
-    cpuLimit: 30,
+    cpuLimit: 500,
     // 币种筛选
     coinFilter: "all", // all | GPU | CPU
     roiScope: "home", // home (只考虑家用级) | all (全部硬件含矿卡/服务器/算力卡)
@@ -102,7 +102,7 @@
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
       if (saved && typeof saved === "object") {
-        return { ...DEFAULT_STATE, ...saved, liveRatesMultiplier: {}, liveUsdCny: null, liveTime: null };
+        return { ...DEFAULT_STATE, ...saved, gpuLimit: 500, cpuLimit: 500, liveRatesMultiplier: {}, liveUsdCny: null, liveTime: null };
       }
     } catch {}
     return { ...DEFAULT_STATE };
@@ -459,13 +459,12 @@
         per100Month: (r.best.netDay * 30 / r.totalCapex) * 100,
         per100GrossDay: (r.best.revCny / r.totalCapex) * 100,
       }))
-      .sort((a, b) => b.per100Day - a.per100Day)
-      .slice(0, 12);
+      .sort((a, b) => b.per100Day - a.per100Day);
 
     const maxPos = Math.max(...ranked.map((r) => Math.max(0, r.per100Day)), 0.1);
     return `<div class="card">
       <div class="card-title">
-        <span>💰 每 ¥100 投入收益榜（资本效率排行）</span>
+        <span>💰 每 ¥100 投入收益榜（全部 ${ranked.length} 款）</span>
         <small>${state.priceMode === 'used' ? '二手价' : '全新价'} · ${state.elecEnabled ? '扣阶梯电费' : '不计电费'}</small>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;align-items:center;">
@@ -561,17 +560,15 @@
         return { g, c, f0, f50, f80 };
       });
 
-    // Top 8 净利 & 最快回本可视化条形图
+    // 全部国内实调研正收益 GPU & CPU 净利条形图
     const topBars = [...gpusNow]
       .filter((x) => x.best && x.best.netDay > 0 && x.totalCapex > 0 && x.dev.p_src === "cn")
-      .sort((a, b) => a.paybackDays - b.paybackDays)
-      .slice(0, 8);
+      .sort((a, b) => a.paybackDays - b.paybackDays);
     const maxRev = Math.max(...topBars.map((x) => x.best.revCny), 1);
 
     const topCpuBars = [...cpusNow]
       .filter((x) => x.best && x.best.netDay > 0 && x.totalCapex > 0 && x.dev.p_src === "cn")
-      .sort((a, b) => a.paybackDays - b.paybackDays)
-      .slice(0, 6);
+      .sort((a, b) => a.paybackDays - b.paybackDays);
     const maxCpuRev = Math.max(...topCpuBars.map((x) => x.best.revCny), 0.5);
 
     const prlCoin = DATA.coins.PRL;
@@ -684,7 +681,7 @@
 
       <div class="grid-2">
         <div class="card">
-          <div class="card-title"><span>国内实调研 GPU · 最快回本 Top 8</span><small>毛利 / 净利</small></div>
+          <div class="card-title"><span>国内实调研 GPU · 全部正收益（${topBars.length} 款）</span><small>毛利 / 净利</small></div>
           ${topBars.length ? topBars.map((r) => {
             const gPct = Math.min(100, (r.best.revCny / maxRev) * 100);
             const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxRev) * 100));
@@ -703,7 +700,7 @@
         </div>
 
         <div class="card">
-          <div class="card-title"><span>国内实调研 CPU · 最快回本 Top 6</span><small>含平台¥${state.cpuPlatformCost}</small></div>
+          <div class="card-title"><span>国内实调研 CPU · 全部正收益（${topCpuBars.length} 款）</span><small>含平台¥${state.cpuPlatformCost}</small></div>
           ${topCpuBars.length ? topCpuBars.map((r) => {
             const gPct = Math.min(100, (r.best.revCny / maxCpuRev) * 100);
             const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxCpuRev) * 100));
@@ -898,8 +895,8 @@
     // 绑定事件
     const sEl = document.getElementById(`search-${kind}`);
     sEl.addEventListener("input", (e) => {
-      if (isGpu) { state.gpuSearch = e.target.value; state.gpuLimit = 30; }
-      else { state.cpuSearch = e.target.value; state.cpuLimit = 30; }
+      if (isGpu) { state.gpuSearch = e.target.value; state.gpuLimit = 500; }
+      else { state.cpuSearch = e.target.value; state.cpuLimit = 500; }
       renderDevicePage(isGpu);
       const ns = document.getElementById(`search-${kind}`);
       ns.focus();
@@ -912,8 +909,8 @@
     });
     document.querySelectorAll(`[data-chip-${kind}]`).forEach((b) => {
       b.addEventListener("click", () => {
-        if (isGpu) { state.gpuFilter = b.dataset.chipGpu; state.gpuLimit = 30; }
-        else { state.cpuFilter = b.dataset.chipCpu; state.cpuLimit = 30; }
+        if (isGpu) { state.gpuFilter = b.dataset.chipGpu; state.gpuLimit = 500; }
+        else { state.cpuFilter = b.dataset.chipCpu; state.cpuLimit = 500; }
         saveState();
         renderDevicePage(isGpu);
       });
@@ -1580,8 +1577,7 @@
         return { d, isGpu, ev, ce };
       })
       .filter((x) => x.ce)
-      .sort((a, b) => b.ce.netDay - a.ce.netDay)
-      .slice(0, 6);
+      .sort((a, b) => b.ce.netDay - a.ce.netDay);
 
     const radarNames = [
       ["basic", "基本面风险"],
@@ -1792,18 +1788,20 @@
       })()}
 
       <div class="card">
-        <div class="card-title"><span>挖 ${c.ticker} 日净利 Top 6 硬件（按你当前电价/口径）</span><small>${state.elecEnabled ? getTier().name : '不计电费'}</small></div>
+        <div class="card-title"><span>挖 ${c.ticker} 全部支持硬件（${bestDevs.length} 款）</span><small>${state.elecEnabled ? getTier().name : '不计电费'}</small></div>
         <div class="scen-table-wrap">
-          <table class="scen-table" style="min-width:500px;">
-            <thead><tr><th>硬件</th><th>算力</th><th>卡/U功耗</th><th>日毛收</th><th>日净利</th><th>静态回本</th></tr></thead>
+          <table class="scen-table" style="min-width:560px;">
+            <thead><tr><th># / 硬件</th><th>算力</th><th>功耗</th><th>月总收</th><th>月净利</th><th>日净利</th><th>静态回本</th></tr></thead>
             <tbody>
-              ${bestDevs.map(({ d, isGpu, ev, ce }) => {
+              ${bestDevs.map(({ d, isGpu, ev, ce }, idx) => {
                 const pb = ce.netDay > 0 && ev.totalCapex > 0 ? ev.totalCapex / ce.netDay : Infinity;
+                const myTag = isGpu && MY_RIG_SLUGS.has(d.slug) ? ' <span class="badge badge-purple">我的</span>' : '';
                 return `<tr>
-                  <td><b>${d.name.replace("GeForce ", "")}</b> ${isGpu && d.prl_fork==='excluded' ? '<span class="badge badge-red">PRL排除</span>' : ''}</td>
+                  <td><b>#${idx+1} ${d.name.replace("GeForce ", "")}</b>${myTag} ${isGpu && d.prl_fork==='excluded' ? '<span class="badge badge-red">PRL排除</span>' : ''}</td>
                   <td class="num">${fmtHash(ce.h)}</td>
                   <td class="num">${ce.p}W</td>
-                  <td class="num">${fmtCny(ce.revCny)}</td>
+                  <td class="num blue">${fmtCny(ce.revCny*30)}</td>
+                  <td class="num ${ce.netDay>=0?'green':'red'}">${fmtCny(ce.netDay*30, true)}</td>
                   <td class="num ${ce.netDay>=0?'green':'red'}"><b>${fmtCny(ce.netDay, true)}</b></td>
                   <td class="num dim">${fmtDays(pb).replace(/ \(.*\)/, '')}</td>
                 </tr>`;
