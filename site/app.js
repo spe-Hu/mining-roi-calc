@@ -1,0 +1,1000 @@
+(() => {
+  const DATA = window.MINING_DATA;
+  const STORAGE_KEY = "mining_roi_calc_state_v1";
+
+  const DEFAULT_STATE = {
+    tab: "overview",
+    elecEnabled: true,
+    presetId: "shanghai",
+    customTier: { t1: 0.55, t2: 0.60, t3: 0.85, lim1: 240, lim2: 400 },
+    baseKwh: 200,
+    gpuOverheadW: 50,
+    cpuOverheadW: 40,
+    gpuPlatformCost: 0,
+    cpuPlatformCost: 600,
+    priceMode: "used", // 'used' | 'new'
+    residualPct: 0,
+    scenario: "current", // current | fork_base | fork_squeeze50 | fork_squeeze80 | prl_down50 | prl_up50
+    // GPU 筛选
+    gpuSearch: "",
+    gpuFilter: "all", // all | cn | whitelist | excluded | rtx50 | rtx40 | rtx30 | cmp | amd | profit
+    gpuSort: "payback", // payback | netDay | grossDay | roiYear | price | eff
+    gpuLimit: 30,
+    // CPU 筛选
+    cpuSearch: "",
+    cpuFilter: "all", // all | cn | ryzen | epyc | intel | profit
+    cpuSort: "payback",
+    cpuLimit: 30,
+    // 币种筛选
+    coinFilter: "all", // all | GPU | CPU
+    // 自定义设备价格覆盖 { slug: number }
+    customPrices: {},
+    // 在线刷新的汇率倍比
+    liveRatesMultiplier: {},
+    liveUsdCny: null,
+    liveTime: null,
+  };
+
+  let state = loadState();
+
+  function loadState() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      if (saved && typeof saved === "object") {
+        return { ...DEFAULT_STATE, ...saved, liveRatesMultiplier: {}, liveUsdCny: null, liveTime: null };
+      }
+    } catch {}
+    return { ...DEFAULT_STATE };
+  }
+
+  function saveState() {
+    try {
+      const { liveRatesMultiplier, liveUsdCny, liveTime, ...persist } = state;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(persist));
+    } catch {}
+  }
+
+  function getUsdCny() {
+    return state.liveUsdCny || DATA.meta.usd_cny;
+  }
+
+  function getTier() {
+    if (state.presetId === "custom") return state.customTier;
+    return DATA.tier_presets.find((p) => p.id === state.presetId) || DATA.tier_presets[0];
+  }
+
+  // 分段累进居民阶梯电费（元/月）
+  function calcBill(kwh, tier) {
+    if (kwh <= 0) return 0;
+    const k1 = Math.min(kwh, tier.lim1);
+    const k2 = Math.max(0, Math.min(kwh, tier.lim2) - tier.lim1);
+    const k3 = Math.max(0, kwh - tier.lim2);
+    return k1 * tier.t1 + k2 * tier.t2 + k3 * tier.t3;
+  }
+
+  function calcMonthlyElec(totalW, tier, baseKwh) {
+    const mineKwh = (totalW * 24 * 30) / 1000;
+    const before = calcBill(baseKwh, tier);
+    const after = calcBill(baseKwh + mineKwh, tier);
+    const marginal = after - before;
+    const avgRate = mineKwh > 0 ? marginal / mineKwh : tier.t1;
+    const endKwh = baseKwh + mineKwh;
+    const hitTier = endKwh > tier.lim2 ? 3 : endKwh > tier.lim1 ? 2 : 1;
+    return { mineKwh, marginal, dailyCost: marginal / 30, avgRate, hitTier, endKwh };
+  }
+
+  function scenarioLabel(sc) {
+    const map = {
+      current: "分叉前现状",
+      fork_base: "PRL分叉·老卡切次优币",
+      fork_squeeze50: "分叉+老币算力挤兑(-50%)",
+      fork_squeeze80: "分叉+极端踩踏(-80%)",
+      prl_down50: "PRL币价腰斩(-50%)",
+      prl_up50: "PRL币价大涨(+50%)",
+    };
+    return map[sc] || sc;
+  }
+
+  function getDevicePrice(dev) {
+    if (state.customPrices[dev.slug] != null && state.customPrices[dev.slug] > 0) {
+      return { price: Number(state.customPrices[dev.slug]), kind: "自定义", isCustom: true };
+    }
+    if (state.priceMode === "new") {
+      if (dev.p_new != null) return { price: dev.p_new, kind: "全新", isCustom: false };
+      if (dev.p_used != null) return { price: dev.p_used, kind: "仅二手", isCustom: false };
+    } else {
+      if (dev.p_used != null) return { price: dev.p_used, kind: "二手", isCustom: false };
+      if (dev.p_new != null) return { price: dev.p_new, kind: "全新", isCustom: false };
+    }
+    return { price: 0, kind: "暂无", isCustom: false };
+  }
+
+  // 计算单个币种在指定情景下的日收益(CNY)
+  function coinRevCny(coinEntry, isGpu, prlForkStatus, scenario) {
+    const baseUsd = coinEntry.rev || 0;
+    const ticker = coinEntry.t;
+    const rateKey = ticker.split("_")[0];
+    const multLive = state.liveRatesMultiplier[rateKey] || 1;
+    let factor = multLive;
+
+    if (isGpu) {
+      if (scenario === "fork_base") {
+        if (ticker === "PRL" && prlForkStatus !== "whitelist") return { revCny: 0, disabled: true };
+      } else if (scenario === "fork_squeeze50") {
+        if (ticker === "PRL" && prlForkStatus !== "whitelist") return { revCny: 0, disabled: true };
+        if (ticker !== "PRL") factor *= 0.5;
+      } else if (scenario === "fork_squeeze80") {
+        if (ticker === "PRL" && prlForkStatus !== "whitelist") return { revCny: 0, disabled: true };
+        if (ticker !== "PRL") factor *= 0.2;
+      } else if (scenario === "prl_down50") {
+        if (ticker === "PRL") factor *= 0.5;
+      } else if (scenario === "prl_up50") {
+        if (ticker === "PRL") factor *= 1.5;
+      }
+    }
+    return { revCny: baseUsd * getUsdCny() * factor, disabled: false };
+  }
+
+  function evaluateDevice(dev, isGpu, scenarioOverride) {
+    const sc = scenarioOverride || state.scenario;
+    const tier = getTier();
+    const overheadW = isGpu ? state.gpuOverheadW : state.cpuOverheadW;
+    const platformCost = isGpu ? state.gpuPlatformCost : state.cpuPlatformCost;
+    const priceInfo = getDevicePrice(dev);
+    const totalCapex = priceInfo.price + platformCost;
+    const atRisk = totalCapex * (1 - state.residualPct / 100);
+
+    const evaluatedCoins = dev.coins.map((c) => {
+      const { revCny, disabled } = coinRevCny(c, isGpu, dev.prl_fork, sc);
+      const totalW = (c.p || 0) + overheadW;
+      const elec = calcMonthlyElec(totalW, tier, state.baseKwh);
+      const elecDay = state.elecEnabled ? elec.dailyCost : 0;
+      const netDay = revCny - elecDay;
+      return {
+        ...c,
+        disabled,
+        totalW,
+        revCny,
+        elecDay,
+        elecMonth: state.elecEnabled ? elec.marginal : 0,
+        avgRate: elec.avgRate,
+        hitTier: elec.hitTier,
+        mineKwh: elec.mineKwh,
+        netDay,
+      };
+    });
+
+    const usable = evaluatedCoins.filter((x) => !x.disabled);
+    const best = usable.length
+      ? usable.reduce((a, b) => (b.netDay > a.netDay ? b : a))
+      : evaluatedCoins[0];
+
+    const paybackDays = best && best.netDay > 0 && atRisk > 0 ? atRisk / best.netDay : Infinity;
+    const paybackGrossDays = best && best.revCny > 0 && atRisk > 0 ? atRisk / best.revCny : Infinity;
+    const roiYearPct = best && totalCapex > 0 ? (best.netDay * 365 / totalCapex) * 100 : 0;
+    const effPerKwh = best && best.totalW > 0 ? best.revCny / ((best.totalW * 24) / 1000) : 0;
+
+    return {
+      dev,
+      isGpu,
+      priceInfo,
+      platformCost,
+      totalCapex,
+      atRisk,
+      best,
+      coins: evaluatedCoins,
+      paybackDays,
+      paybackGrossDays,
+      roiYearPct,
+      effPerKwh,
+      netMonth: best ? best.netDay * 30 : 0,
+      grossMonth: best ? best.revCny * 30 : 0,
+      elecMonth: best ? best.elecMonth : 0,
+    };
+  }
+
+  // 格式化
+  function fmtCny(v, showSign = false) {
+    if (v == null || !isFinite(v)) return "--";
+    const sign = showSign ? (v > 0 ? "+" : v < 0 ? "-" : "") : v < 0 ? "-" : "";
+    const abs = Math.abs(v);
+    if (abs >= 10000) return `${sign}¥${(abs / 10000).toFixed(2)}万`;
+    if (abs >= 100) return `${sign}¥${abs.toFixed(0)}`;
+    if (abs >= 10) return `${sign}¥${abs.toFixed(1)}`;
+    return `${sign}¥${abs.toFixed(2)}`;
+  }
+
+  function fmtDays(d) {
+    if (!isFinite(d) || d <= 0) return "无法回本";
+    if (d > 3650) return `>${(d / 365).toFixed(1)}年`;
+    if (d >= 365) return `${Math.round(d)}天 (${(d / 365).toFixed(1)}年)`;
+    return `${Math.round(d)}天`;
+  }
+
+  function fmtMcap(v) {
+    if (!v || v <= 0) return "未知/未收录";
+    if (v >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
+    if (v >= 1e6) return `$${(v / 1e6).toFixed(1)}M`;
+    return `$${(v / 1e3).toFixed(0)}K`;
+  }
+
+  function fmtHash(h) {
+    if (!h) return "--";
+    const units = ["H/s", "KH/s", "MH/s", "GH/s", "TH/s", "PH/s"];
+    let idx = 0;
+    let v = h;
+    while (v >= 1000 && idx < units.length - 1) { v /= 1000; idx++; }
+    return `${v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[idx]}`;
+  }
+
+  function fmtPriceUsd(p) {
+    if (p == null) return "--";
+    if (p < 0.0001) return `$${p.toExponential(2)}`;
+    if (p < 0.01) return `$${p.toFixed(5)}`;
+    if (p < 1) return `$${p.toFixed(4)}`;
+    if (p < 100) return `$${p.toFixed(2)}`;
+    return `$${p.toFixed(0)}`;
+  }
+
+  function stars(score) {
+    const full = Math.round(score);
+    return "★".repeat(Math.min(5, full)) + "☆".repeat(Math.max(0, 5 - full));
+  }
+
+  function buildSparkSVG(series, color, fillAlpha = 0.16) {
+    if (!series || series.length < 2) {
+      return `<svg viewBox="0 0 180 52"><text x="90" y="30" text-anchor="middle" fill="#6b7a94" font-size="10">暂无历史序列</text></svg>`;
+    }
+    const vals = series.map((p) => p[1]);
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const span = max - min || max * 0.1 || 1;
+    const w = 180, h = 48, pad = 3;
+    const pts = vals.map((v, i) => {
+      const x = (i / (vals.length - 1)) * w;
+      const y = pad + (1 - (v - min) / span) * (h - pad * 2);
+      return [x.toFixed(1), y.toFixed(1)];
+    });
+    const dLine = "M" + pts.map((p) => p.join(",")).join(" L");
+    const dArea = `${dLine} L${w},${h} L0,${h} Z`;
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <path d="${dArea}" fill="${color}" fill-opacity="${fillAlpha}" />
+      <path d="${dLine}" fill="none" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke" />
+    </svg>`;
+  }
+
+  // 渲染快捷条
+  function renderQuickbar() {
+    document.querySelectorAll("[data-elec]").forEach((b) => {
+      b.classList.toggle("active", (b.dataset.elec === "1") === state.elecEnabled);
+    });
+    document.querySelectorAll("[data-pmode]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.pmode === state.priceMode);
+    });
+    const selTier = document.getElementById("quickTier");
+    if (selTier) selTier.value = state.presetId;
+    const selScen = document.getElementById("quickScenario");
+    if (selScen) selScen.value = state.scenario;
+
+    const tag = document.getElementById("elecBadge");
+    if (tag) {
+      const t = getTier();
+      tag.textContent = state.elecEnabled ? `${t.name.split("（")[0]}·基础${state.baseKwh}度` : "免费电/不计电费";
+    }
+  }
+
+  // 切换 Tab
+  function switchTab(tab) {
+    state.tab = tab;
+    saveState();
+    document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${tab}`));
+    document.querySelectorAll(".tab-btn, .bnav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    renderActiveTab();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function renderActiveTab() {
+    renderQuickbar();
+    if (state.tab === "overview") renderOverview();
+    else if (state.tab === "gpu") renderDevicePage(true);
+    else if (state.tab === "cpu") renderDevicePage(false);
+    else if (state.tab === "coins") renderCoinsPage();
+  }
+
+  // ---------------- 总览页面 ----------------
+  function renderOverview() {
+    const gpusCur = DATA.gpus.map((g) => evaluateDevice(g, true, "current"));
+    const gpusNow = DATA.gpus.map((g) => evaluateDevice(g, true, state.scenario));
+    const cpusNow = DATA.cpus.map((c) => evaluateDevice(c, false, state.scenario));
+
+    const profitableGpus = gpusNow.filter((x) => x.best && x.best.netDay > 0);
+    const profitableCpus = cpusNow.filter((x) => x.best && x.best.netDay > 0);
+
+    const bestGpu = [...gpusNow].filter((x) => isFinite(x.paybackDays) && x.priceInfo.price > 0)
+      .sort((a, b) => a.paybackDays - b.paybackDays)[0];
+    const bestCpu = [...cpusNow].filter((x) => isFinite(x.paybackDays) && x.priceInfo.price > 0)
+      .sort((a, b) => a.paybackDays - b.paybackDays)[0];
+
+    const tier = getTier();
+    const fk = DATA.meta.prl_fork_summary;
+
+    // 关键典型卡的分叉压力测试表
+    const watchSlugs = [
+      "nvidia-geforce-rtx-5090d",
+      "nvidia-geforce-rtx-5080",
+      "nvidia-geforce-rtx-5070-ti",
+      "nvidia-geforce-rtx-5070",
+      "nvidia-geforce-rtx-4090",
+      "nvidia-geforce-rtx-4070",
+      "nvidia-geforce-rtx-3090",
+      "nvidia-geforce-rtx-3080",
+      "nvidia-geforce-rtx-3070",
+      "nvidia-geforce-rtx-2080-ti",
+      "nvidia-cmp-50hx",
+      "amd-radeon-rx-7900-xtx",
+    ];
+    const watchRows = watchSlugs
+      .map((s) => DATA.gpus.find((g) => g.slug === s))
+      .filter(Boolean)
+      .map((g) => {
+        const c = evaluateDevice(g, true, "current");
+        const f0 = evaluateDevice(g, true, "fork_base");
+        const f50 = evaluateDevice(g, true, "fork_squeeze50");
+        const f80 = evaluateDevice(g, true, "fork_squeeze80");
+        return { g, c, f0, f50, f80 };
+      });
+
+    // Top 8 净利 & 最快回本可视化条形图
+    const topBars = [...gpusNow]
+      .filter((x) => x.best && x.best.netDay > 0 && x.totalCapex > 0 && x.dev.p_src === "cn")
+      .sort((a, b) => a.paybackDays - b.paybackDays)
+      .slice(0, 8);
+    const maxRev = Math.max(...topBars.map((x) => x.best.revCny), 1);
+
+    const topCpuBars = [...cpusNow]
+      .filter((x) => x.best && x.best.netDay > 0 && x.totalCapex > 0 && x.dev.p_src === "cn")
+      .sort((a, b) => a.paybackDays - b.paybackDays)
+      .slice(0, 6);
+    const maxCpuRev = Math.max(...topCpuBars.map((x) => x.best.revCny), 0.5);
+
+    const prlCoin = DATA.coins.PRL;
+    const xmrCoin = DATA.coins.XMR;
+    const cfxCoin = DATA.coins.CFX;
+    const qtcCoin = DATA.coins.QTC;
+
+    const el = document.getElementById("page-overview");
+    el.innerHTML = `
+      <div class="alert alert-danger">
+        <div class="alert-title">⚠️ PRL (Pearl) PIP-3 硬分叉高危预警</div>
+        <div>
+          当前 <b>${fk.gpu_count || DATA.gpus.length} 款 GPU 中有 ${fk.prl_top1_gpu_count} 款第一收益币种都是 PRL</b>，过去一年全网 84%~92% 的老 GPU 币种算力被 PRL 虹吸。<br/>
+          PRL 正推进 <b>${fk.proposal}</b>（${fk.status}，团队预估窗口：<b>${fk.target_window}</b>）。草案白名单<b>仅限 ${fk.whitelist_arch}（${fk.whitelisted_gpu_count} 款）</b>，其余 <b>${fk.excluded_gpu_count} 款（含 RTX 40/30/20、CMP、AMD/Intel）将被排除</b>！
+        </div>
+        <div class="alert-tags">
+          <span class="badge badge-red">PRL 近30天 ${prlCoin.chg_30d}% / 回撤 ${prlCoin.mdd_30d}%</span>
+          <span class="badge badge-purple">PRL 214天算力暴涨 ${prlCoin.net_growth_x}x</span>
+          <span class="badge badge-amber">若老卡踩踏回流，老币收益恐再跌 50%~80%</span>
+        </div>
+        <div style="margin-top:9px;display:flex;flex-wrap:wrap;gap:6px;">
+          <button class="btn btn-sm ${state.scenario === 'current' ? 'btn-primary' : ''}" onclick="window.__setScenario('current')">现状</button>
+          <button class="btn btn-sm ${state.scenario === 'fork_base' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_base')">模拟分叉·切次优币</button>
+          <button class="btn btn-sm ${state.scenario === 'fork_squeeze50' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze50')">分叉+挤兑(-50%)</button>
+          <button class="btn btn-sm ${state.scenario === 'fork_squeeze80' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze80')">极端踩踏(-80%)</button>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:12px;">
+        <div class="kpi">
+          <div class="kpi-label">当前情景 · 正收益 GPU</div>
+          <div class="kpi-val num ${profitableGpus.length > 50 ? 'green' : 'amber'}">${profitableGpus.length}<span style="font-size:13px;font-weight:500;color:var(--text-mute)"> / ${DATA.gpus.length}</span></div>
+          <div class="kpi-sub">${scenarioLabel(state.scenario)}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">当前情景 · 正收益 CPU</div>
+          <div class="kpi-val num ${profitableCpus.length > 30 ? 'green' : 'amber'}">${profitableCpus.length}<span style="font-size:13px;font-weight:500;color:var(--text-mute)"> / ${DATA.cpus.length}</span></div>
+          <div class="kpi-sub">含平台功耗+${state.cpuOverheadW}W / 成本¥${state.cpuPlatformCost}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">最快回本 GPU（当前条件）</div>
+          <div class="kpi-val num blue" style="font-size:17px;">${bestGpu ? fmtDays(bestGpu.paybackDays) : "无正收益"}</div>
+          <div class="kpi-sub">${bestGpu ? `${bestGpu.dev.name} · ${bestGpu.best.t}` : "电费高于收益"}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">最快回本 CPU（当前条件）</div>
+          <div class="kpi-val num purple" style="font-size:17px;">${bestCpu ? fmtDays(bestCpu.paybackDays) : "无正收益"}</div>
+          <div class="kpi-sub">${bestCpu ? `${bestCpu.dev.name} · ${bestCpu.best.t}` : "电费高于收益"}</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>核心结论：为什么现在“看起来赚钱”暗藏陷阱？</span>
+          <small>${state.elecEnabled ? `${tier.name} · 基础${state.baseKwh}度/月` : "不计电费"}</small>
+        </div>
+        <div style="font-size:12.5px;color:var(--text-dim);line-height:1.7;">
+          <p style="margin:0 0 6px;"><b class="red">1. 中国居民阶梯电价杀伤力极强：</b>一台 300W 显卡24小时运行，每月耗电约 <b>216 度</b>。若家庭日常已用 ${state.baseKwh} 度，挖矿用电几乎全部落在第二档（¥${tier.t2}/度）甚至第三档（¥${tier.t3}/度），远高于一档价。</p>
+          <p style="margin:0 0 6px;"><b class="amber">2. “回本神卡”高度依赖 PRL：</b>CMP 50HX/90HX、RTX 2080 Ti、RTX 3070/3080 看似回本只要 100~300 天，但它们全在 PIP-3 白名单外。一旦硬分叉落地，切到 QTC/CFX/XEL 后收益骤降；且老币一年来算力已流失 84%~92%，回流踩踏会导致大部分老卡瞬间变“电费负资产”。</p>
+          <p style="margin:0 0 6px;"><b class="blue">3. 白名单新卡也不等于稳赚：</b>RTX 5090 D（国内新卡 ¥3.9 万/二手 ¥2.9 万）、RTX 5080（¥1.5 万/¥1.2 万）虽在白名单内，但受 2026 年显存涨价影响硬件成本极高，静态回本普遍在 <b>3~10 年</b>，远远跑不过显卡贬值与币价波动。</p>
+          <p style="margin:0;"><b class="green">4. CPU（XMR）反而是最稳锚点，但绝对收益极低：</b>门罗币 XMR 市值 $${(xmrCoin.market_cap_usd/1e9).toFixed(1)}B、全年全网算力 <b>${xmrCoin.net_growth_x}x</b> 几乎不变，是全场最稳的 PoW 币种；但单颗家用 Ryzen 9 日净利仅几毛到几元人民币，<b>只有顺带利用闲置算力或极低电费的二手 EPYC 才有意义</b>。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>主流显卡 PRL 分叉压力测试（日净收益对比）</span>
+          <small>${state.priceMode === 'used' ? '按二手价' : '按全新价'} · ${state.elecEnabled ? '扣阶梯电费' : '不计电费'}</small>
+        </div>
+        <div class="scen-table-wrap">
+          <table class="scen-table">
+            <thead>
+              <tr>
+                <th>显卡（架构 / 状态）</th>
+                <th>参考价</th>
+                <th>现状</th>
+                <th>分叉·次优币</th>
+                <th>挤兑 -50%</th>
+                <th>踩踏 -80%</th>
+                <th>现状回本</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${watchRows.map(({ g, c, f0, f50, f80 }) => {
+                const wl = g.prl_fork === "whitelist";
+                const cell = (r) => `<td class="num ${r.best.netDay >= 0 ? 'green' : 'red'}">${fmtCny(r.best.netDay, true)}<div style="font-size:9.5px;color:var(--text-mute)">${r.best.t}</div></td>`;
+                return `<tr>
+                  <td>
+                    <b>${g.name.replace("GeForce ", "")}</b>
+                    <div>${wl ? '<span class="badge badge-green">白名单内</span>' : '<span class="badge badge-red">将排除</span>'} <span class="mute" style="font-size:10px;">${g.arch.split("-")[0]}</span></div>
+                  </td>
+                  <td class="num">${fmtCny(c.totalCapex)}</td>
+                  ${cell(c)}
+                  ${cell(f0)}
+                  ${cell(f50)}
+                  ${cell(f80)}
+                  <td class="num ${isFinite(c.paybackDays) && c.paybackDays < 500 ? 'amber' : 'dim'}">${fmtDays(c.paybackDays)}</td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title"><span>国内实调研 GPU · 最快回本 Top 8</span><small>毛利 / 净利</small></div>
+          ${topBars.length ? topBars.map((r) => {
+            const gPct = Math.min(100, (r.best.revCny / maxRev) * 100);
+            const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxRev) * 100));
+            return `<div class="bar-row">
+              <div class="bar-head">
+                <span class="bar-name">${r.dev.name.replace("GeForce ", "")} <span class="badge ${r.dev.prl_fork==='whitelist'?'badge-green':'badge-red'}" style="padding:1px 5px;font-size:9.5px;">${r.dev.prl_fork==='whitelist'?'WL':'排除'}</span></span>
+                <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
+              </div>
+              <div class="bar-track" title="总收益 ${fmtCny(r.best.revCny)} / 净利 ${fmtCny(r.best.netDay)}">
+                <div class="bar-fill" style="width:${nPct}%;background:var(--green);"></div>
+                <div class="bar-fill" style="width:${Math.max(0, gPct - nPct)}%;background:rgba(239,68,68,0.45);"></div>
+              </div>
+            </div>`;
+          }).join("") : '<div class="dim" style="font-size:12px;">当前电价与情景下没有正收益的国内调研显卡。</div>'}
+          <div class="mute" style="font-size:10.5px;margin-top:6px;">绿色=净利，红色半透明部分=被电费吃掉的收益。</div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>国内实调研 CPU · 最快回本 Top 6</span><small>含平台¥${state.cpuPlatformCost}</small></div>
+          ${topCpuBars.length ? topCpuBars.map((r) => {
+            const gPct = Math.min(100, (r.best.revCny / maxCpuRev) * 100);
+            const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxCpuRev) * 100));
+            return `<div class="bar-row">
+              <div class="bar-head">
+                <span class="bar-name">${r.dev.name}</span>
+                <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${nPct}%;background:var(--accent);"></div>
+                <div class="bar-fill" style="width:${Math.max(0, gPct - nPct)}%;background:rgba(239,68,68,0.45);"></div>
+              </div>
+            </div>`;
+          }).join("") : '<div class="dim" style="font-size:12px;">当前电价下 CPU 挖矿几乎全线亏电费，可点「参数」调低平台功耗或电价对比。</div>'}
+          <div class="mute" style="font-size:10.5px;margin-top:6px;">多数 CPU 挖 XMR 日净利仅几毛~几元，建议仅用闲置设备。</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>核心币种风险对比速览</span><small>30天波动与1年算力变化</small></div>
+        <div class="scen-table-wrap">
+          <table class="scen-table" style="min-width:520px;">
+            <thead>
+              <tr><th>币种</th><th>市值</th><th>30天涨跌</th><th>年化波动</th><th>30天回撤</th><th>算力变化</th><th>风险</th></tr>
+            </thead>
+            <tbody>
+              ${[prlCoin, qtcCoin, cfxCoin, DATA.coins.XEL, DATA.coins.RVN, DATA.coins.ERG, xmrCoin].filter(Boolean).map((c) => `
+                <tr>
+                  <td><b>${c.ticker}</b> <span class="mute" style="font-size:10.5px;">${c.role}</span></td>
+                  <td class="num">${fmtMcap(c.market_cap_usd)}</td>
+                  <td class="num ${(c.chg_30d||0)>=0?'green':'red'}">${c.chg_30d!=null ? (c.chg_30d>0?'+':'')+c.chg_30d+'%' : '--'}</td>
+                  <td class="num">${c.ann_vol!=null ? c.ann_vol+'%' : '--'}</td>
+                  <td class="num red">${c.mdd_30d!=null ? c.mdd_30d+'%' : '--'}</td>
+                  <td class="num ${c.net_growth_x>2?'amber':c.net_growth_x<0.5?'red':'green'}">${c.net_growth_x!=null ? c.net_growth_x+'x' : '--'}</td>
+                  <td><span class="badge ${c.risk_score>=4.5?'badge-red':c.risk_score>=3.5?'badge-amber':'badge-green'}">${c.risk_label}</span></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div style="margin-top:8px;text-align:right;">
+          <button class="btn btn-sm btn-primary" onclick="window.__switchTab('coins')">查看全部 16 个币种历史曲线 →</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------------- GPU / CPU 列表页面 ----------------
+  function renderDevicePage(isGpu) {
+    const rawList = isGpu ? DATA.gpus : DATA.cpus;
+    const search = (isGpu ? state.gpuSearch : state.cpuSearch).trim().toLowerCase();
+    const filter = isGpu ? state.gpuFilter : state.cpuFilter;
+    const sort = isGpu ? state.gpuSort : state.cpuSort;
+    const limit = isGpu ? state.gpuLimit : state.cpuLimit;
+
+    let items = rawList.map((d) => evaluateDevice(d, isGpu));
+
+    if (search) {
+      items = items.filter((r) =>
+        r.dev.name.toLowerCase().includes(search) ||
+        r.dev.vendor.toLowerCase().includes(search) ||
+        (r.dev.arch || "").toLowerCase().includes(search) ||
+        (r.best?.t || "").toLowerCase().includes(search)
+      );
+    }
+
+    items = items.filter((r) => {
+      if (filter === "all") return true;
+      if (filter === "cn") return r.dev.p_src === "cn";
+      if (filter === "profit") return r.best && r.best.netDay > 0;
+      if (isGpu) {
+        const n = r.dev.name.toUpperCase();
+        if (filter === "whitelist") return r.dev.prl_fork === "whitelist";
+        if (filter === "excluded") return r.dev.prl_fork === "excluded";
+        if (filter === "rtx50") return n.includes("5090") || n.includes("5080") || n.includes("5070") || n.includes("5060") || n.includes("5050") || n.includes("PRO 6000") || n.includes("PRO 5000");
+        if (filter === "rtx40") return n.includes("4090") || n.includes("4080") || n.includes("4070") || n.includes("4060");
+        if (filter === "rtx30") return n.includes("3090") || n.includes("3080") || n.includes("3070") || n.includes("3060");
+        if (filter === "cmp") return n.includes("CMP");
+        if (filter === "amd") return r.dev.vendor === "AMD";
+      } else {
+        const n = r.dev.name.toUpperCase();
+        if (filter === "ryzen") return n.includes("RYZEN");
+        if (filter === "epyc") return n.includes("EPYC");
+        if (filter === "intel") return r.dev.vendor === "Intel";
+      }
+      return true;
+    });
+
+    items.sort((a, b) => {
+      if (sort === "payback") {
+        const pa = isFinite(a.paybackDays) ? a.paybackDays : 999999;
+        const pb = isFinite(b.paybackDays) ? b.paybackDays : 999999;
+        return pa - pb || b.best.netDay - a.best.netDay;
+      }
+      if (sort === "netDay") return b.best.netDay - a.best.netDay;
+      if (sort === "grossDay") return b.best.revCny - a.best.revCny;
+      if (sort === "roiYear") return b.roiYearPct - a.roiYearPct;
+      if (sort === "price") return (a.totalCapex || 9999999) - (b.totalCapex || 9999999);
+      if (sort === "eff") return b.effPerKwh - a.effPerKwh;
+      return 0;
+    });
+
+    const pageId = isGpu ? "page-gpu" : "page-cpu";
+    const chips = isGpu
+      ? [
+          ["all", `全部 (${DATA.gpus.length})`],
+          ["cn", "国内实调研价"],
+          ["profit", "仅正收益"],
+          ["whitelist", "PRL白名单"],
+          ["excluded", "将被排除"],
+          ["rtx50", "RTX 50"],
+          ["rtx40", "RTX 40"],
+          ["rtx30", "RTX 30"],
+          ["cmp", "CMP矿卡"],
+          ["amd", "AMD"],
+        ]
+      : [
+          ["all", `全部 (${DATA.cpus.length})`],
+          ["cn", "国内实调研价"],
+          ["profit", "仅正收益"],
+          ["ryzen", "Ryzen"],
+          ["epyc", "EPYC"],
+          ["intel", "Intel"],
+        ];
+
+    const shown = items.slice(0, limit);
+    const kind = isGpu ? "gpu" : "cpu";
+
+    const listHtml = shown.length
+      ? shown.map((r) => renderDeviceCard(r, isGpu)).join("")
+      : `<div class="card dim" style="text-align:center;padding:28px;">没有匹配的${isGpu ? "显卡" : "CPU"}，换个筛选条件试试。</div>`;
+
+    document.getElementById(pageId).innerHTML = `
+      ${!isGpu ? `<div class="alert alert-info">
+        <div class="alert-title">💡 CPU 挖矿成本提示</div>
+        <div>CPU 无法像显卡那样单插即用，已自动计入平台功耗 <b>+${state.cpuOverheadW}W</b> 与主板/内存/散热分摊 <b>¥${state.cpuPlatformCost}</b>（可在右上角「参数」随时改 0 只看裸 U）。</div>
+      </div>` : ""}
+      <div class="filter-bar">
+        <div class="search-row">
+          <input class="input" id="search-${kind}" placeholder="搜索型号/架构/币种，如 ${isGpu ? '4090 / 5080 / 3070 / QTC' : '7950X / 7K62 / 5950X'}..." value="${(isGpu ? state.gpuSearch : state.cpuSearch).replace(/"/g, '&quot;')}" />
+          <select class="select-sm" id="sort-${kind}">
+            <option value="payback" ${sort === 'payback' ? 'selected' : ''}>回本最快</option>
+            <option value="netDay" ${sort === 'netDay' ? 'selected' : ''}>日净利最高</option>
+            <option value="grossDay" ${sort === 'grossDay' ? 'selected' : ''}>毛收益最高</option>
+            <option value="roiYear" ${sort === 'roiYear' ? 'selected' : ''}>年化ROI最高</option>
+            <option value="eff" ${sort === 'eff' ? 'selected' : ''}>每度电产值</option>
+            <option value="price" ${sort === 'price' ? 'selected' : ''}>总成本最低</option>
+          </select>
+        </div>
+        <div class="chip-row">
+          ${chips.map(([val, label]) => `<button class="chip ${filter === val ? 'active' : ''}" data-chip-${kind}="${val}">${label}</button>`).join("")}
+        </div>
+      </div>
+      <div class="mute" style="font-size:11.5px;margin-bottom:8px;">
+        共 <b>${items.length}</b> 款 · 情景：<b>${scenarioLabel(state.scenario)}</b> · 点任意卡片展开全部币种与改价
+      </div>
+      <div class="dev-list">${listHtml}</div>
+      ${items.length > limit ? `<button class="show-more-btn" id="more-${kind}">展开更多（剩余 ${items.length - limit} 款）</button>` : ""}
+    `;
+
+    // 绑定事件
+    const sEl = document.getElementById(`search-${kind}`);
+    sEl.addEventListener("input", (e) => {
+      if (isGpu) { state.gpuSearch = e.target.value; state.gpuLimit = 30; }
+      else { state.cpuSearch = e.target.value; state.cpuLimit = 30; }
+      renderDevicePage(isGpu);
+      const ns = document.getElementById(`search-${kind}`);
+      ns.focus();
+      ns.setSelectionRange(ns.value.length, ns.value.length);
+    });
+    document.getElementById(`sort-${kind}`).addEventListener("change", (e) => {
+      if (isGpu) state.gpuSort = e.target.value; else state.cpuSort = e.target.value;
+      saveState();
+      renderDevicePage(isGpu);
+    });
+    document.querySelectorAll(`[data-chip-${kind}]`).forEach((b) => {
+      b.addEventListener("click", () => {
+        if (isGpu) { state.gpuFilter = b.dataset.chipGpu; state.gpuLimit = 30; }
+        else { state.cpuFilter = b.dataset.chipCpu; state.cpuLimit = 30; }
+        saveState();
+        renderDevicePage(isGpu);
+      });
+    });
+    const moreBtn = document.getElementById(`more-${kind}`);
+    if (moreBtn) {
+      moreBtn.addEventListener("click", () => {
+        if (isGpu) state.gpuLimit += 50; else state.cpuLimit += 50;
+        renderDevicePage(isGpu);
+      });
+    }
+  }
+
+  function renderDeviceCard(r, isGpu) {
+    const d = r.dev;
+    const b = r.best;
+    const loss = b.netDay < 0;
+    const prlBadge = isGpu
+      ? d.prl_fork === "whitelist"
+        ? `<span class="badge badge-green">PRL白名单</span>`
+        : `<span class="badge badge-red">PRL排除</span>`
+      : `<span class="badge badge-blue">${d.cores || '?'}核/${d.threads || '?'}线程</span>`;
+    const priceSrcBadge = r.priceInfo.isCustom
+      ? `<span class="badge badge-purple">自定义价</span>`
+      : d.p_src === "cn"
+        ? `<span class="badge badge-amber">国内实调研</span>`
+        : `<span class="badge badge-mute">换算估算</span>`;
+
+    const cRows = r.coins.map((c) => {
+      const isAct = c.t === b.t && !c.disabled;
+      return `<tr class="${isAct ? 'active-coin' : ''} ${c.disabled ? 'disabled-coin' : ''}">
+        <td><b>${c.t}</b> <span class="mute">${c.a}</span></td>
+        <td class="num">${fmtHash(c.h)}</td>
+        <td class="num">${c.p}W</td>
+        <td class="num">${fmtCny(c.revCny)}</td>
+        <td class="num ${c.netDay >= 0 ? 'green' : 'red'}"><b>${c.disabled ? '排除' : fmtCny(c.netDay, true)}</b></td>
+      </tr>`;
+    }).join("");
+
+    // 计算该卡在“现状 vs 扣电费 vs 分叉”三个对比点（GPU专属）
+    let forkNote = "";
+    if (isGpu) {
+      const cur = evaluateDevice(d, true, "current");
+      const fb = evaluateDevice(d, true, "fork_base");
+      const f50 = evaluateDevice(d, true, "fork_squeeze50");
+      forkNote = `<div class="detail-grid" style="grid-template-columns:repeat(3,1fr);">
+        <div class="mini-stat"><span class="mute">分叉前现状</span><b class="num ${cur.best.netDay>=0?'green':'red'}">${fmtCny(cur.best.netDay,true)}/天</b><span class="mute">${cur.best.t}</span></div>
+        <div class="mini-stat"><span class="mute">分叉切次优币</span><b class="num ${fb.best.netDay>=0?'green':'red'}">${fmtCny(fb.best.netDay,true)}/天</b><span class="mute">${fb.best.t}</span></div>
+        <div class="mini-stat"><span class="mute">挤兑 -50%</span><b class="num ${f50.best.netDay>=0?'green':'red'}">${fmtCny(f50.best.netDay,true)}/天</b><span class="mute">${f50.best.t}</span></div>
+      </div>`;
+    }
+
+    return `<div class="dev-card ${loss ? 'loss' : ''}" id="dc-${d.slug}">
+      <div class="dev-card-head" onclick="this.parentElement.classList.toggle('open')">
+        <div class="dev-top">
+          <div class="dev-name-wrap">
+            <div class="dev-name">${d.name} ${prlBadge}</div>
+            <div class="dev-meta">
+              <span>${d.vendor}</span>
+              ${isGpu ? `<span>${d.vram ? d.vram + 'GB' : ''} ${d.arch ? '· ' + d.arch : ''}</span>` : `<span>${d.l3 ? 'L3 ' + d.l3 : ''} ${d.socket ? '· ' + d.socket : ''}</span>`}
+              ${priceSrcBadge}
+            </div>
+          </div>
+          <div class="dev-profit-box">
+            <div class="dev-profit-main num ${b.netDay >= 0 ? 'green' : 'red'}">${fmtCny(b.netDay, true)}<span style="font-size:10.5px;font-weight:500;">/天</span></div>
+            <div class="dev-profit-sub num">毛收 ${fmtCny(b.revCny)} · ${b.t}</div>
+          </div>
+        </div>
+        <div class="dev-metrics">
+          <div class="dm-item">
+            <div class="dm-label">${r.priceInfo.kind}总成本</div>
+            <div class="dm-val num">${fmtCny(r.totalCapex)}</div>
+          </div>
+          <div class="dm-item">
+            <div class="dm-label">月净收益</div>
+            <div class="dm-val num ${r.netMonth >= 0 ? 'green' : 'red'}">${fmtCny(r.netMonth, true)}</div>
+          </div>
+          <div class="dm-item">
+            <div class="dm-label">静态回本</div>
+            <div class="dm-val num ${isFinite(r.paybackDays) && r.paybackDays <= 365 ? 'green' : isFinite(r.paybackDays) && r.paybackDays <= 730 ? 'amber' : 'red'}">${fmtDays(r.paybackDays).replace(/ \(.*\)/, '')}</div>
+          </div>
+          <div class="dm-item">
+            <div class="dm-label">功耗 / 月电费</div>
+            <div class="dm-val num">${b.totalW}W <span style="font-size:10px;color:var(--text-mute)">${state.elecEnabled ? fmtCny(b.elecMonth) : '免'}</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="dev-detail">
+        <div class="price-editor">
+          <span>自定义买入价 (¥):</span>
+          <input type="number" min="0" step="50" value="${state.customPrices[d.slug] ?? r.priceInfo.price}" data-pinput="${d.slug}" />
+          <button class="btn btn-sm btn-primary" onclick="window.__setCustomPrice('${d.slug}', this)">应用</button>
+          ${r.priceInfo.isCustom ? `<button class="btn btn-sm" onclick="window.__clearCustomPrice('${d.slug}')">恢复默认</button>` : ""}
+          <span class="mute" style="width:100%;font-size:11px;">参考说明：${d.p_note}（全新 ${d.p_new ? fmtCny(d.p_new) : '无/停产'} / 二手 ${d.p_used ? fmtCny(d.p_used) : '无'}）</span>
+        </div>
+        <div class="detail-grid">
+          <div class="mini-stat"><span class="mute">含电费 / 不含电费回本</span><b class="num">${fmtDays(r.paybackDays)} / ${fmtDays(r.paybackGrossDays)}</b></div>
+          <div class="mini-stat"><span class="mute">边际电价（第${b.hitTier}档）</span><b class="num">${state.elecEnabled ? '¥' + b.avgRate.toFixed(3) + '/度 · ' + b.mineKwh.toFixed(0) + '度/月' : '未计电费'}</b></div>
+          <div class="mini-stat"><span class="mute">静态年化 ROI</span><b class="num ${r.roiYearPct>=0?'green':'red'}">${r.roiYearPct.toFixed(1)}%</b></div>
+          <div class="mini-stat"><span class="mute">每度电产值（毛收）</span><b class="num blue">¥${r.effPerKwh.toFixed(2)} / 度</b></div>
+        </div>
+        ${forkNote}
+        <div style="overflow-x:auto;">
+          <table class="coin-table">
+            <thead><tr><th>币种 / 算法</th><th>算力</th><th>卡功耗</th><th>日毛收</th><th>日净利</th></tr></thead>
+            <tbody>${cRows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // ---------------- 币种波动与风险页面 ----------------
+  function renderCoinsPage() {
+    const coins = Object.values(DATA.coins).filter((c) => {
+      if (state.coinFilter === "all") return true;
+      return c.role.includes(state.coinFilter);
+    });
+    coins.sort((a, b) => (b.workers || 0) - (a.workers || 0));
+
+    document.getElementById("page-coins").innerHTML = `
+      <div class="alert alert-info">
+        <div class="alert-title">📊 怎么看币种“收益是否稳定”？</div>
+        <div>挖矿日收益 ≈ <b>币价 × 日产出 ÷ 全网算力</b>。过去一年，PRL 全网算力暴涨 <b>8.59x</b>，吸走了 CFX/XEL/RVN/ERG 等老币 <b>84%~92%</b> 的算力；而只有 <b>XMR（门罗币）</b>全年算力 <b>0.98x</b> 保持极度稳定。下方的折线图展示了真实 <b>30 天币价</b> 与 <b>1 年/上线至今全网算力</b> 走势。</div>
+      </div>
+      <div class="chip-row" style="margin-bottom:12px;">
+        <button class="chip ${state.coinFilter==='all'?'active':''}" onclick="window.__setCoinFilter('all')">全部 (${Object.keys(DATA.coins).length})</button>
+        <button class="chip ${state.coinFilter==='GPU'?'active':''}" onclick="window.__setCoinFilter('GPU')">GPU 币种</button>
+        <button class="chip ${state.coinFilter==='CPU'?'active':''}" onclick="window.__setCoinFilter('CPU')">CPU 币种</button>
+      </div>
+      <div class="coin-grid">
+        ${coins.map((c) => {
+          const pColor = (c.chg_30d || 0) >= 0 ? "#10b981" : "#ef4444";
+          const hColor = c.net_growth_x > 2 ? "#f59e0b" : c.net_growth_x < 0.5 ? "#8b5cf6" : "#3b82f6";
+          return `<div class="coin-card">
+            <div class="coin-head">
+              <div>
+                <div class="coin-title">
+                  <span>${c.cn_name}</span>
+                  <span class="badge badge-mute">${c.role}</span>
+                  <span class="badge ${c.risk_score>=4.5?'badge-red':c.risk_score>=3.5?'badge-amber':'badge-green'}">${c.risk_label} ${stars(c.risk_score)}</span>
+                </div>
+                <div class="mute" style="font-size:11px;margin-top:2px;">${c.algo || '--'} · ${c.launch_detail} · ${c.stability_tag}</div>
+              </div>
+              <div class="coin-price">
+                <b class="num">${fmtPriceUsd(c.price_usd)}</b>
+                <span class="num ${(c.chg_30d||0)>=0?'green':'red'}" style="font-size:11.5px;font-weight:700;">${c.chg_30d!=null ? (c.chg_30d>0?'+':'')+c.chg_30d+'% (30d)' : '无近期K线'}</span>
+              </div>
+            </div>
+            <div class="coin-stats">
+              <div class="cs-box"><span>市值</span><b class="num">${fmtMcap(c.market_cap_usd)}</b></div>
+              <div class="cs-box"><span>年化波动率</span><b class="num">${c.ann_vol!=null ? c.ann_vol+'%' : '--'}</b></div>
+              <div class="cs-box"><span>30天回撤</span><b class="num red">${c.mdd_30d!=null ? c.mdd_30d+'%' : '--'}</b></div>
+              <div class="cs-box"><span>矿机·抽水</span><b class="num">${c.workers ? (c.workers>=1000?(c.workers/1000).toFixed(0)+'k':c.workers) : '--'}·${c.fee!=null?(c.fee*100).toFixed(0)+'%':'--'}</b></div>
+            </div>
+            <div class="spark-row">
+              <div class="spark-box">
+                <div class="spark-label"><span>30天币价走势</span><span class="num">${c.p_series.length?c.p_series[0][0]+'~'+c.p_series[c.p_series.length-1][0]:''}</span></div>
+                ${buildSparkSVG(c.p_series, pColor)}
+              </div>
+              <div class="spark-box">
+                <div class="spark-label"><span>${c.net_days?c.net_days+'天算力':'全网算力'}</span><span class="num ${c.net_growth_x>2?'amber':c.net_growth_x<0.5?'purple':'green'}">${c.net_growth_x!=null ? c.net_growth_x+'x' : '--'}</span></div>
+                ${buildSparkSVG(c.h_series, hColor)}
+              </div>
+            </div>
+            <div class="coin-note">${c.history_note}</div>
+          </div>`;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  // ---------------- 参数弹窗 ----------------
+  function openSettings() {
+    document.getElementById("settingsModal").classList.add("open");
+    syncSettingsForm();
+  }
+  function closeSettings() {
+    document.getElementById("settingsModal").classList.remove("open");
+  }
+  function syncSettingsForm() {
+    const t = getTier();
+    document.getElementById("setPreset").value = state.presetId;
+    document.getElementById("setBaseKwh").value = state.baseKwh;
+    document.getElementById("setT1").value = t.t1;
+    document.getElementById("setT2").value = t.t2;
+    document.getElementById("setT3").value = t.t3;
+    document.getElementById("setLim1").value = t.lim1;
+    document.getElementById("setLim2").value = t.lim2;
+    document.getElementById("setGpuOverhead").value = state.gpuOverheadW;
+    document.getElementById("setCpuOverhead").value = state.cpuOverheadW;
+    document.getElementById("setGpuPlat").value = state.gpuPlatformCost;
+    document.getElementById("setCpuPlat").value = state.cpuPlatformCost;
+    document.getElementById("setResidual").value = state.residualPct;
+    const isCustom = state.presetId === "custom";
+    ["setT1", "setT2", "setT3", "setLim1", "setLim2"].forEach((id) => {
+      document.getElementById(id).disabled = !isCustom;
+    });
+    updateTierPreview();
+  }
+
+  function updateTierPreview() {
+    const t = getTier();
+    const base = Number(document.getElementById("setBaseKwh").value) || 0;
+    const sample = calcMonthlyElec(300, t, base);
+    document.getElementById("tierPreview").innerHTML = `
+      <b>当前档位：</b>0~${t.lim1}度 ¥${t.t1} ｜ ${t.lim1}~${t.lim2}度 ¥${t.t2} ｜ >${t.lim2}度 ¥${t.t3}<br/>
+      <b>试算举例（1台 300W 设备连跑 30 天）：</b><br/>
+      月新增用电 <b>${sample.mineKwh.toFixed(0)} 度</b>（总用电 ${sample.endKwh.toFixed(0)} 度，最高触达 <b>第 ${sample.hitTier} 档</b>）<br/>
+      真实边际电费 <b>¥${sample.marginal.toFixed(1)}/月</b>（折合 <b>¥${sample.avgRate.toFixed(3)}/度</b>，¥${sample.dailyCost.toFixed(2)}/天）
+    `;
+  }
+
+  async function refreshLiveRates() {
+    const btn = document.getElementById("btnRefreshLive");
+    const statusEl = document.getElementById("liveStatus");
+    if (btn) btn.textContent = "刷新中...";
+    try {
+      const resp = await fetch("https://pool.kryptex.com/api/v1/rates");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const live = await resp.json();
+      if (live && live.fiat && live.fiat.CNY) {
+        state.liveUsdCny = live.fiat.CNY;
+      }
+      if (live && live.crypto) {
+        const mult = {};
+        Object.entries(DATA.coins).forEach(([ticker, c]) => {
+          const k = ticker.split("_")[0];
+          if (live.crypto[k] && c.price_usd > 0) {
+            mult[k] = live.crypto[k] / c.price_usd;
+          }
+        });
+        state.liveRatesMultiplier = mult;
+      }
+      state.liveTime = new Date().toLocaleTimeString();
+      if (statusEl) statusEl.textContent = `已实时同步 (${state.liveTime} · USD/CNY ${getUsdCny().toFixed(2)})`;
+      if (btn) btn.textContent = "✓ 已同步";
+      renderActiveTab();
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `实时刷新受网络/跨域限制，继续使用 ${DATA.meta.updated_at} 快照`;
+      if (btn) btn.textContent = "刷新失败(用快照)";
+    }
+  }
+
+  // 暴露少量全局回调供内联按钮调用
+  window.__switchTab = switchTab;
+  window.__setScenario = (sc) => { state.scenario = sc; saveState(); renderActiveTab(); };
+  window.__setCoinFilter = (f) => { state.coinFilter = f; saveState(); renderCoinsPage(); };
+  window.__setCustomPrice = (slug, btn) => {
+    const inp = btn.parentElement.querySelector(`[data-pinput="${slug}"]`);
+    const v = Number(inp.value);
+    if (v > 0) {
+      state.customPrices[slug] = v;
+      saveState();
+      renderActiveTab();
+    }
+  };
+  window.__clearCustomPrice = (slug) => {
+    delete state.customPrices[slug];
+    saveState();
+    renderActiveTab();
+  };
+
+  function init() {
+    // 填充预设下拉框
+    const opts = DATA.tier_presets.map((p) => `<option value="${p.id}">${p.name}</option>`).join("");
+    document.getElementById("quickTier").innerHTML = opts;
+    document.getElementById("setPreset").innerHTML = opts;
+    document.getElementById("snapshotLabel").textContent = `数据快照：${DATA.meta.updated_at} · USD/CNY ${DATA.meta.usd_cny}`;
+
+    // 导航
+    document.querySelectorAll(".tab-btn, .bnav-btn").forEach((b) => {
+      b.addEventListener("click", () => switchTab(b.dataset.tab));
+    });
+    // 快捷条
+    document.querySelectorAll("[data-elec]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.elecEnabled = b.dataset.elec === "1";
+        saveState();
+        renderActiveTab();
+      });
+    });
+    document.querySelectorAll("[data-pmode]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.priceMode = b.dataset.pmode;
+        saveState();
+        renderActiveTab();
+      });
+    });
+    document.getElementById("quickTier").addEventListener("change", (e) => {
+      state.presetId = e.target.value;
+      saveState();
+      renderActiveTab();
+    });
+    document.getElementById("quickScenario").addEventListener("change", (e) => {
+      state.scenario = e.target.value;
+      saveState();
+      renderActiveTab();
+    });
+    // 弹窗
+    document.getElementById("btnOpenSettings").addEventListener("click", openSettings);
+    document.getElementById("btnCloseSettings").addEventListener("click", closeSettings);
+    document.getElementById("settingsModal").addEventListener("click", (e) => {
+      if (e.target.id === "settingsModal") closeSettings();
+    });
+    document.getElementById("setPreset").addEventListener("change", (e) => {
+      state.presetId = e.target.value;
+      syncSettingsForm();
+    });
+    document.getElementById("setBaseKwh").addEventListener("input", updateTierPreview);
+    document.getElementById("btnSaveSettings").addEventListener("click", () => {
+      state.presetId = document.getElementById("setPreset").value;
+      state.baseKwh = Math.max(0, Number(document.getElementById("setBaseKwh").value) || 0);
+      if (state.presetId === "custom") {
+        state.customTier = {
+          t1: Number(document.getElementById("setT1").value) || 0.5,
+          t2: Number(document.getElementById("setT2").value) || 0.55,
+          t3: Number(document.getElementById("setT3").value) || 0.85,
+          lim1: Number(document.getElementById("setLim1").value) || 240,
+          lim2: Number(document.getElementById("setLim2").value) || 400,
+        };
+      }
+      state.gpuOverheadW = Math.max(0, Number(document.getElementById("setGpuOverhead").value) || 0);
+      state.cpuOverheadW = Math.max(0, Number(document.getElementById("setCpuOverhead").value) || 0);
+      state.gpuPlatformCost = Math.max(0, Number(document.getElementById("setGpuPlat").value) || 0);
+      state.cpuPlatformCost = Math.max(0, Number(document.getElementById("setCpuPlat").value) || 0);
+      state.residualPct = Math.max(0, Math.min(90, Number(document.getElementById("setResidual").value) || 0));
+      saveState();
+      closeSettings();
+      renderActiveTab();
+    });
+    document.getElementById("btnRefreshLive").addEventListener("click", refreshLiveRates);
+
+    switchTab(state.tab);
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();
