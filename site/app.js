@@ -146,6 +146,9 @@
       fork_base: "PRL分叉·老卡切次优币",
       fork_squeeze50: "分叉+老币算力挤兑(-50%)",
       fork_squeeze80: "分叉+极端踩踏(-80%)",
+      fork_wl_70: "红利·PRL算力剩70%(×1.43)",
+      fork_wl_50: "红利·PRL算力腰斩(×2.0)",
+      fork_wl_30: "红利·PRL算力剩30%(×3.33)",
       prl_down50: "PRL币价腰斩(-50%)",
       prl_up50: "PRL币价大涨(+50%)",
     };
@@ -183,6 +186,11 @@
       } else if (scenario === "fork_squeeze80") {
         if (ticker === "PRL" && prlForkStatus !== "whitelist") return { revCny: 0, disabled: true };
         if (ticker !== "PRL") factor *= 0.2;
+      } else if (scenario === "fork_wl_70" || scenario === "fork_wl_50" || scenario === "fork_wl_30") {
+        if (ticker === "PRL") {
+          if (prlForkStatus !== "whitelist") return { revCny: 0, disabled: true };
+          factor *= scenario === "fork_wl_70" ? 1 / 0.7 : scenario === "fork_wl_50" ? 2.0 : 1 / 0.3;
+        }
       } else if (scenario === "prl_down50") {
         if (ticker === "PRL") factor *= 0.5;
       } else if (scenario === "prl_up50") {
@@ -476,7 +484,8 @@
           <button class="btn btn-sm ${state.scenario === 'fork_base' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_base')">模拟分叉·切次优币</button>
           <button class="btn btn-sm ${state.scenario === 'fork_squeeze50' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze50')">分叉+挤兑(-50%)</button>
           <button class="btn btn-sm ${state.scenario === 'fork_squeeze80' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze80')">极端踩踏(-80%)</button>
-          <button class="btn btn-sm btn-primary" onclick="window.__openForkPage()">📖 硬分叉强解释 & 四大假设 →</button>
+          <button class="btn btn-sm ${state.scenario === 'fork_wl_50' ? 'btn-primary' : ''}" onclick="window.__setScenario('fork_wl_50')">50系红利(算力腰斩×2)</button>
+          <button class="btn btn-sm btn-primary" onclick="window.__openForkPage()">📖 硬分叉强解释 & 5070红利推演 →</button>
         </div>
       </div>
 
@@ -1442,9 +1451,58 @@
         </div>`).join("")}
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
           <button class="btn btn-sm btn-amber" onclick="window.__setScenario('fork_base');window.__switchTab('gpu');">去 GPU 榜模拟：假设A（老卡切次优币）</button>
-          <button class="btn btn-sm btn-primary" onclick="window.__setScenario('fork_squeeze80');window.__switchTab('gpu');">去 GPU 榜模拟：极端踩踏(-80%)</button>
+          <button class="btn btn-sm btn-primary" onclick="window.__setScenario('fork_squeeze80');window.__switchTab('gpu');">模拟：极端踩踏(-80%)</button>
+          <button class="btn btn-sm" style="border-color:rgba(16,185,129,0.5);color:var(--green);" onclick="window.__setScenario('fork_wl_50');window.__switchTab('gpu');">模拟：50系红利（算力腰斩×2）</button>
         </div>
       </div>
+
+      ${(() => {
+        const wlSlugs = [
+          "nvidia-geforce-rtx-5060",
+          "nvidia-geforce-rtx-5060-ti",
+          "nvidia-geforce-rtx-5070",
+          "nvidia-geforce-rtx-5070-ti",
+          "nvidia-geforce-rtx-5080",
+          "nvidia-geforce-rtx-5090d",
+        ];
+        const wlCards = wlSlugs.map((s) => DATA.gpus.find((g) => g.slug === s)).filter(Boolean).map((g) => {
+          const s100 = evaluateDevice(g, true, "current");
+          const s70 = evaluateDevice(g, true, "fork_wl_70");
+          const s50 = evaluateDevice(g, true, "fork_wl_50");
+          const s30 = evaluateDevice(g, true, "fork_wl_30");
+          const is5070 = g.slug === "nvidia-geforce-rtx-5070";
+          const fmtCell = (r) => `<td class="num ${r.best.netDay>=0?'green':'red'}"><b>${fmtCny(r.best.netDay,true)}</b><div class="mute" style="font-size:9.5px;">${isFinite(r.paybackDays)?(r.paybackDays/30).toFixed(1)+'月':'--'}</div></td>`;
+          return `<tr ${is5070 ? 'style="background:rgba(16,185,129,0.09);"' : ''}>
+            <td><b>${g.name.replace("GeForce ", "")}</b>${is5070 ? ' <span class="badge badge-green">重点</span>' : ''}<div class="mute" style="font-size:9.5px;">${fmtHash(s100.best.h)} · ${fmtCny(s100.totalCapex)}</div></td>
+            ${fmtCell(s100)}
+            ${fmtCell(s70)}
+            ${fmtCell(s50)}
+            ${fmtCell(s30)}
+          </tr>`;
+        }).join("");
+        return `<div class="card" style="border-color:rgba(16,185,129,0.4);">
+          <div class="card-title"><span>🔥 推演：老卡出局且币价不跌，RTX 50 系（含 5070）会暴赚吗？</span><small>${state.priceMode==='used'?'二手价':'全新价'} · ${state.elecEnabled?'含阶梯电费':'不计电费'}</small></div>
+          <div style="font-size:12.5px;color:var(--text-dim);line-height:1.65;margin-bottom:9px;">
+            <b>数学上完全成立：</b><code>单卡日产币 = (你的算力 ÷ 全网总算力) × 日固定产出(约95万PRL)</code>。由于电费不变，算力下降后多出来的毛收几乎 <b>100% 转化为纯利润</b>（如 <b>RTX 5070</b>，若全网算力腰斩且币价稳在 $1.58，二手回本周期可从 ~18 个月直接压进 <b>~8 个月</b>）：
+          </div>
+          <div class="scen-table-wrap">
+            <table class="scen-table" style="min-width:500px;">
+              <thead><tr><th>显卡（白名单内）</th><th>现状 100%</th><th>剩 70%(×1.43)</th><th>腰斩 50%(×2)</th><th>剩 30%(×3.33)</th></tr></thead>
+              <tbody>${wlCards}</tbody>
+            </table>
+          </div>
+          <div style="margin-top:10px;padding:10px 12px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.32);border-radius:9px;font-size:12px;line-height:1.65;color:var(--text-dim);">
+            <b class="amber">⚠ 但「4~8 个月暴利回本」极难长期维持——四大现实反制力：</b><br/>
+            <b>1. 云端数据中心巨鲸瞬间填坑：</b>白名单里不仅有 50 系，还有 H100/H200/B100/B200/B300；Vast.ai / RunPod 等平台躺着海量可按小时租赁的云卡，只要盈利覆盖租金，机构脚本会在数小时~数天内租光空闲云卡把全网算力重新推高。<br/>
+            <b>2. FP8 切题后算力比例会重排：</b>表内算力为旧 INT7 基准；切换 FP8 后，原生 FP8 Tensor Core + HBM 的 H100/B200 优势可能比现在更大，消费级 5070 的份额未必等比例放大。<br/>
+            <b>3. 币价前提脆弱：</b>PRL 每日固定产出约 95 万枚（约 <b>$150 万刚性抛压</b>），近 30 天已跌 -26.8%；机房与租卡大矿工比散户更冷血，通常 100% 即挖即卖。<br/>
+            <b>4. 白名单本身仍有变数（Issue #465）：</b>若最终妥协放开 RTX 40 系，全网算力降幅将大幅收窄，50 系红利会被直接稀释。
+          </div>
+          <div class="analogy-box" style="margin-top:9px;">
+            <b>结论：</b>这更像是<b>「分叉刚落地那几天到几周」的阶段性红利窗口</b>。本来就要买 5070/5070 Ti 打游戏或跑 AI 可以当彩蛋吃；专门借钱/批量扫货赌暴利，风险远大于预期。
+          </div>
+        </div>`;
+      })()}
     `;
   }
 
