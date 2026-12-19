@@ -59,6 +59,11 @@
 
   const DEFAULT_STATE = {
     tab: "overview",
+    overviewTab: "summary", // summary | stress | roi100 | cnrank
+    cnRankType: "gpu", // gpu | cpu
+    coinDetailTab: "chart", // chart | fundamental | algo | hardware
+    appleTab: "chart", // chart | table | prl
+    forkTab: "qa", // qa | matrix | rtx50
     elecEnabled: true,
     presetId: "shanghai",
     customTier: { t1: 0.55, t2: 0.60, t3: 0.85, lim1: 240, lim2: 400 },
@@ -577,29 +582,40 @@
     const qtcCoin = DATA.coins.QTC;
 
     const el = document.getElementById("page-overview");
-    el.innerHTML = `
-      <div class="alert alert-danger">
-        <div class="alert-title">⚠️ PRL (Pearl) PIP-3 硬分叉高危预警</div>
-        <div>
-          当前 <b>${fk.gpu_count || DATA.gpus.length} 款 GPU 中有 ${fk.prl_top1_gpu_count} 款第一收益币种都是 PRL</b>，过去一年全网 84%~92% 的老 GPU 币种算力被 PRL 虹吸。<br/>
-          PRL 正推进 <b>${fk.proposal}</b>（${fk.status}，团队预估窗口：<b>${fk.target_window}</b>）。草案白名单<b>仅限 ${fk.whitelist_arch}（${fk.whitelisted_gpu_count} 款）</b>，其余 <b>${fk.excluded_gpu_count} 款（含 RTX 40/30/20、CMP、AMD/Intel）将被排除</b>！
+    const ovTab = state.overviewTab || "summary";
+    const cnType = state.cnRankType || "gpu";
+    const cnGpuHtml = topBars.length ? topBars.map((r) => {
+      const gPct = Math.min(100, (r.best.revCny / maxRev) * 100);
+      const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxRev) * 100));
+      return `<div class="bar-row">
+        <div class="bar-head">
+          <span class="bar-name">${r.dev.name.replace("GeForce ", "")} <span class="mute" style="font-size:10px;">${fmtHash(r.best.h)}</span> <span class="badge ${r.dev.prl_fork==='whitelist'?'badge-green':'badge-red'}" style="padding:1px 5px;font-size:9.5px;">${r.dev.prl_fork==='whitelist'?'WL':'排除'}</span></span>
+          <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
         </div>
-        <div class="alert-tags">
-          <span class="badge badge-red">PRL 近30天 ${prlCoin.chg_30d}% / 回撤 ${prlCoin.mdd_30d}%</span>
-          <span class="badge badge-purple">PRL 214天算力暴涨 ${prlCoin.net_growth_x}x</span>
-          <span class="badge badge-amber">若老卡踩踏回流，老币收益恐再跌 50%~80%</span>
+        <div class="bar-track" title="总收益 ${fmtCny(r.best.revCny)} / 净利 ${fmtCny(r.best.netDay)}">
+          <div class="bar-fill" style="width:${nPct}%;background:var(--green);"></div>
+          <div class="bar-fill" style="width:${Math.max(0, gPct - nPct)}%;background:rgba(239,68,68,0.45);"></div>
         </div>
-        <div style="margin-top:9px;display:flex;flex-wrap:wrap;gap:6px;">
-          <button class="btn btn-sm ${state.scenario === 'current' ? 'btn-primary' : ''}" onclick="window.__setScenario('current')">现状</button>
-          <button class="btn btn-sm ${state.scenario === 'fork_base' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_base')">模拟分叉·切次优币</button>
-          <button class="btn btn-sm ${state.scenario === 'fork_squeeze50' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze50')">分叉+挤兑(-50%)</button>
-          <button class="btn btn-sm ${state.scenario === 'fork_squeeze80' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze80')">极端踩踏(-80%)</button>
-          <button class="btn btn-sm ${state.scenario === 'fork_wl_50' ? 'btn-primary' : ''}" onclick="window.__setScenario('fork_wl_50')">50系红利(算力腰斩×2)</button>
-          <button class="btn btn-sm btn-primary" onclick="window.__openForkPage()">📖 硬分叉强解释 & 5070红利推演 →</button>
-        </div>
-      </div>
+      </div>`;
+    }).join("") : '<div class="dim" style="font-size:12px;">当前电价与情景下没有正收益的国内调研显卡。</div>';
 
-      <div class="grid-4" style="margin-bottom:12px;">
+    const cnCpuHtml = topCpuBars.length ? topCpuBars.map((r) => {
+      const gPct = Math.min(100, (r.best.revCny / maxCpuRev) * 100);
+      const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxCpuRev) * 100));
+      return `<div class="bar-row">
+        <div class="bar-head">
+          <span class="bar-name">${r.dev.name} <span class="mute" style="font-size:10px;">${fmtHash(r.best.h)}</span></span>
+          <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${nPct}%;background:var(--accent);"></div>
+          <div class="bar-fill" style="width:${Math.max(0, gPct - nPct)}%;background:rgba(239,68,68,0.45);"></div>
+        </div>
+      </div>`;
+    }).join("") : '<div class="dim" style="font-size:12px;">当前电价下 CPU 挖矿几乎全线亏电费，可点「参数」调低平台功耗或电价对比。</div>';
+
+    el.innerHTML = `
+      <div class="grid-4" style="margin-bottom:10px;">
         <div class="kpi">
           <div class="kpi-label">当前情景 · 正收益 GPU</div>
           <div class="kpi-val num ${profitableGpus.length > 50 ? 'green' : 'amber'}">${profitableGpus.length}<span style="font-size:13px;font-weight:500;color:var(--text-mute)"> / ${DATA.gpus.length}</span></div>
@@ -622,6 +638,35 @@
         </div>
       </div>
 
+      <div class="subtabs" role="tablist">
+        <button class="subtab-btn ${ovTab==='summary'?'active':''}" onclick="window.__setOverviewTab('summary')">概览结论</button>
+        <button class="subtab-btn ${ovTab==='stress'?'active':''}" onclick="window.__setOverviewTab('stress')">压力测试</button>
+        <button class="subtab-btn ${ovTab==='roi100'?'active':''}" onclick="window.__setOverviewTab('roi100')">百元收益榜</button>
+        <button class="subtab-btn ${ovTab==='cnrank'?'active':''}" onclick="window.__setOverviewTab('cnrank')">实调研排行</button>
+      </div>
+
+      ${ovTab === "summary" ? `
+      <div class="alert alert-danger">
+        <div class="alert-title">⚠️ PRL (Pearl) PIP-3 硬分叉高危预警</div>
+        <div>
+          当前 <b>${fk.gpu_count || DATA.gpus.length} 款 GPU 中有 ${fk.prl_top1_gpu_count} 款第一收益币种都是 PRL</b>，过去一年全网 84%~92% 的老 GPU 币种算力被 PRL 虹吸。<br/>
+          PRL 正推进 <b>${fk.proposal}</b>（${fk.status}，团队预估窗口：<b>${fk.target_window}</b>）。草案白名单<b>仅限 ${fk.whitelist_arch}（${fk.whitelisted_gpu_count} 款）</b>，其余 <b>${fk.excluded_gpu_count} 款（含 RTX 40/30/20、CMP、AMD/Intel）将被排除</b>！
+        </div>
+        <div class="alert-tags">
+          <span class="badge badge-red">PRL 近30天 ${prlCoin.chg_30d}% / 回撤 ${prlCoin.mdd_30d}%</span>
+          <span class="badge badge-purple">PRL 214天算力暴涨 ${prlCoin.net_growth_x}x</span>
+          <span class="badge badge-amber">若老卡踩踏回流，老币收益恐再跌 50%~80%</span>
+        </div>
+        <div style="margin-top:9px;display:flex;flex-wrap:wrap;gap:6px;">
+          <button class="btn btn-sm ${state.scenario === 'current' ? 'btn-primary' : ''}" onclick="window.__setScenario('current')">现状</button>
+          <button class="btn btn-sm ${state.scenario === 'fork_base' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_base')">模拟分叉·切次优币</button>
+          <button class="btn btn-sm ${state.scenario === 'fork_squeeze50' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze50')">分叉+挤兑(-50%)</button>
+          <button class="btn btn-sm ${state.scenario === 'fork_squeeze80' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze80')">极端踩踏(-80%)</button>
+          <button class="btn btn-sm ${state.scenario === 'fork_wl_50' ? 'btn-primary' : ''}" onclick="window.__setScenario('fork_wl_50')">50系红利(算力腰斩×2)</button>
+          <button class="btn btn-sm btn-primary" onclick="window.__openForkPage()">📖 硬分叉强解释 & 5070红利推演 →</button>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-title">
           <span>核心结论：为什么现在“看起来赚钱”暗藏陷阱？</span>
@@ -632,90 +677,6 @@
           <p style="margin:0 0 6px;"><b class="amber">2. “回本神卡”高度依赖 PRL：</b>CMP 50HX/90HX、RTX 2080 Ti、RTX 3070/3080 看似回本只要 100~300 天，但它们全在 PIP-3 白名单外。一旦硬分叉落地，切到 QTC/CFX/XEL 后收益骤降；且老币一年来算力已流失 84%~92%，回流踩踏会导致大部分老卡瞬间变“电费负资产”。</p>
           <p style="margin:0 0 6px;"><b class="blue">3. 白名单新卡也不等于稳赚：</b>RTX 5090 D（国内新卡 ¥3.9 万/二手 ¥2.9 万）、RTX 5080（¥1.5 万/¥1.2 万）虽在白名单内，但受 2026 年显存涨价影响硬件成本极高，静态回本普遍在 <b>3~10 年</b>，远远跑不过显卡贬值与币价波动。</p>
           <p style="margin:0;"><b class="green">4. CPU（XMR）反而是最稳锚点，但绝对收益极低：</b>门罗币 XMR 市值 $${(xmrCoin.market_cap_usd/1e9).toFixed(1)}B、全年全网算力 <b>${xmrCoin.net_growth_x}x</b> 几乎不变，是全场最稳的 PoW 币种；但单颗家用 Ryzen 9 日净利仅几毛到几元。<b>Apple M 系列（含 2026-11 新上的 M6）</b>能效全球顶尖（200+ H/s/W），但整机太贵、静态回本普遍 28~100+ 年 → <a href="javascript:void(0)" onclick="window.__switchTab('apple')" style="color:var(--accent);font-weight:700;">查看 ${APPLE_SVG} M系列/M6 专项对比</a>。</p>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">
-          <span>主流显卡 PRL 分叉压力测试（日净收益对比）</span>
-          <small>${state.priceMode === 'used' ? '按二手价' : '按全新价'} · ${state.elecEnabled ? '扣阶梯电费' : '不计电费'}</small>
-        </div>
-        <div class="scen-table-wrap">
-          <table class="scen-table">
-            <thead>
-              <tr>
-                <th>显卡（架构 / 状态）</th>
-                <th>算力</th>
-                <th>参考价</th>
-                <th>现状</th>
-                <th>分叉·次优币</th>
-                <th>挤兑 -50%</th>
-                <th>踩踏 -80%</th>
-                <th>现状回本</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${watchRows.map(({ g, c, f0, f50, f80 }) => {
-                const wl = g.prl_fork === "whitelist";
-                const cell = (r) => `<td class="num ${r.best.netDay >= 0 ? 'green' : 'red'}">${fmtCny(r.best.netDay, true)}<div style="font-size:9.5px;color:var(--text-mute)">${r.best.t}</div></td>`;
-                return `<tr>
-                  <td>
-                    <b>${g.name.replace("GeForce ", "")}</b> ${MY_RIG_SLUGS.has(g.slug) ? '<span class="badge badge-purple">我的设备</span>' : ''}
-                    <div>${wl ? '<span class="badge badge-green">白名单内</span>' : '<span class="badge badge-red">将排除</span>'} <span class="mute" style="font-size:10px;">${g.arch.split("-")[0]}</span></div>
-                  </td>
-                  <td class="num blue" style="font-weight:600;">${fmtHash(c.best.h)}<div style="font-size:9.5px;color:var(--text-mute)">${c.best.t}</div></td>
-                  <td class="num">${fmtCny(c.totalCapex)}</td>
-                  ${cell(c)}
-                  ${cell(f0)}
-                  ${cell(f50)}
-                  ${cell(f80)}
-                  <td class="num ${isFinite(c.paybackDays) && c.paybackDays < 500 ? 'amber' : 'dim'}">${fmtDays(c.paybackDays)}</td>
-                </tr>`;
-              }).join("")}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      ${renderRoiPer100Card()}
-
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title"><span>国内实调研 GPU · 全部正收益（${topBars.length} 款）</span><small>毛利 / 净利</small></div>
-          ${topBars.length ? topBars.map((r) => {
-            const gPct = Math.min(100, (r.best.revCny / maxRev) * 100);
-            const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxRev) * 100));
-            return `<div class="bar-row">
-              <div class="bar-head">
-                <span class="bar-name">${r.dev.name.replace("GeForce ", "")} <span class="mute" style="font-size:10px;">${fmtHash(r.best.h)}</span> <span class="badge ${r.dev.prl_fork==='whitelist'?'badge-green':'badge-red'}" style="padding:1px 5px;font-size:9.5px;">${r.dev.prl_fork==='whitelist'?'WL':'排除'}</span></span>
-                <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
-              </div>
-              <div class="bar-track" title="总收益 ${fmtCny(r.best.revCny)} / 净利 ${fmtCny(r.best.netDay)}">
-                <div class="bar-fill" style="width:${nPct}%;background:var(--green);"></div>
-                <div class="bar-fill" style="width:${Math.max(0, gPct - nPct)}%;background:rgba(239,68,68,0.45);"></div>
-              </div>
-            </div>`;
-          }).join("") : '<div class="dim" style="font-size:12px;">当前电价与情景下没有正收益的国内调研显卡。</div>'}
-          <div class="mute" style="font-size:10.5px;margin-top:6px;">绿色=净利，红色半透明部分=被电费吃掉的收益。</div>
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>国内实调研 CPU · 全部正收益（${topCpuBars.length} 款）</span><small>含平台¥${state.cpuPlatformCost}</small></div>
-          ${topCpuBars.length ? topCpuBars.map((r) => {
-            const gPct = Math.min(100, (r.best.revCny / maxCpuRev) * 100);
-            const nPct = Math.max(0, Math.min(100, (r.best.netDay / maxCpuRev) * 100));
-            return `<div class="bar-row">
-              <div class="bar-head">
-                <span class="bar-name">${r.dev.name} <span class="mute" style="font-size:10px;">${fmtHash(r.best.h)}</span></span>
-                <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill" style="width:${nPct}%;background:var(--accent);"></div>
-                <div class="bar-fill" style="width:${Math.max(0, gPct - nPct)}%;background:rgba(239,68,68,0.45);"></div>
-              </div>
-            </div>`;
-          }).join("") : '<div class="dim" style="font-size:12px;">当前电价下 CPU 挖矿几乎全线亏电费，可点「参数」调低平台功耗或电价对比。</div>'}
-          <div class="mute" style="font-size:10.5px;margin-top:6px;">多数 CPU 挖 XMR 日净利仅几毛~几元，建议仅用闲置设备。</div>
         </div>
       </div>
 
@@ -758,8 +719,71 @@
           <div>• <b>币种历史与 PRL 硬分叉：</b>Kryptex <code>price/chart</code> &amp; <code>net/stats</code> + CoinGecko/CoinGlass/Binance/HeroMiners/PIP-3 &amp; PR #528</div>
         </div>
       </div>
+      ` : ""}
+
+      ${ovTab === "stress" ? `
+      <div class="card">
+        <div class="card-title">
+          <span>主流显卡 PRL 分叉压力测试（日净收益对比）</span>
+          <small>${state.priceMode === 'used' ? '按二手价' : '按全新价'} · ${state.elecEnabled ? '扣阶梯电费' : '不计电费'}</small>
+        </div>
+        <div class="scen-table-wrap">
+          <table class="scen-table">
+            <thead>
+              <tr>
+                <th>显卡（架构 / 状态）</th>
+                <th>算力</th>
+                <th>参考价</th>
+                <th>现状</th>
+                <th>分叉·次优币</th>
+                <th>挤兑 -50%</th>
+                <th>踩踏 -80%</th>
+                <th>现状回本</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${watchRows.map(({ g, c, f0, f50, f80 }) => {
+                const wl = g.prl_fork === "whitelist";
+                const cell = (r) => `<td class="num ${r.best.netDay >= 0 ? 'green' : 'red'}">${fmtCny(r.best.netDay, true)}<div style="font-size:9.5px;color:var(--text-mute)">${r.best.t}</div></td>`;
+                return `<tr>
+                  <td>
+                    <b>${g.name.replace("GeForce ", "")}</b> ${MY_RIG_SLUGS.has(g.slug) ? '<span class="badge badge-purple">我的设备</span>' : ''}
+                    <div>${wl ? '<span class="badge badge-green">白名单内</span>' : '<span class="badge badge-red">将排除</span>'} <span class="mute" style="font-size:10px;">${g.arch.split("-")[0]}</span></div>
+                  </td>
+                  <td class="num blue" style="font-weight:600;">${fmtHash(c.best.h)}<div style="font-size:9.5px;color:var(--text-mute)">${c.best.t}</div></td>
+                  <td class="num">${fmtCny(c.totalCapex)}</td>
+                  ${cell(c)}
+                  ${cell(f0)}
+                  ${cell(f50)}
+                  ${cell(f80)}
+                  <td class="num ${isFinite(c.paybackDays) && c.paybackDays < 500 ? 'amber' : 'dim'}">${fmtDays(c.paybackDays)}</td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      ` : ""}
+
+      ${ovTab === "roi100" ? renderRoiPer100Card() : ""}
+
+      ${ovTab === "cnrank" ? `
+      <div class="card">
+        <div class="card-title">
+          <span>国内实调研 · 全部正收益排行（${cnType === 'gpu' ? topBars.length : topCpuBars.length} 款）</span>
+          <small>${cnType === 'gpu' ? '毛利 / 净利' : '含平台¥' + state.cpuPlatformCost}</small>
+        </div>
+        <div class="seg" style="margin-bottom:10px;">
+          <button class="${cnType==='gpu'?'active':''}" onclick="window.__setCnRankType('gpu')">GPU（${topBars.length} 款）</button>
+          <button class="${cnType==='cpu'?'active':''}" onclick="window.__setCnRankType('cpu')">CPU（${topCpuBars.length} 款）</button>
+        </div>
+        ${cnType === 'gpu' ? cnGpuHtml : cnCpuHtml}
+        <div class="mute" style="font-size:10.5px;margin-top:6px;">
+          ${cnType === 'gpu' ? '绿色=净利，红色半透明部分=被电费吃掉的收益。' : '多数 CPU 挖 XMR 日净利仅几毛~几元，建议仅用闲置设备。'}
+        </div>
+      </div>
+      ` : ""}
     `;
-    bindInteractiveCharts(document.getElementById("page-coin-detail"));
   }
 
   // ---------------- GPU / CPU 列表页面 ----------------
@@ -1097,6 +1121,7 @@
     };
 
     const tier = getTier();
+    const apTab = state.appleTab || "chart";
     document.getElementById("page-apple").innerHTML = `
       <div class="alert alert-info">
         <div class="alert-title">${APPLE_SVG} Apple M6 在挖矿体系中的真实位置</div>
@@ -1111,7 +1136,7 @@
         </div>
       </div>
 
-      <div class="grid-4" style="margin-bottom:12px;">
+      <div class="grid-4" style="margin-bottom:10px;">
         <div class="kpi">
           <div class="kpi-label">M6 12核 (${m6_12 ? m6_12.priceInfo.kind + fmtCny(m6_12.totalCapex) : 'MBP'})</div>
           <div class="kpi-val num blue" style="font-size:17px;">${m6_12 ? fmtCny(m6_12.best.netDay, true) + '/天' : '--'}</div>
@@ -1134,6 +1159,13 @@
         </div>
       </div>
 
+      <div class="subtabs" role="tablist">
+        <button class="subtab-btn ${apTab==='chart'?'active':''}" onclick="window.__setAppleTab('chart')">算力能效图</button>
+        <button class="subtab-btn ${apTab==='table'?'active':''}" onclick="window.__setAppleTab('table')">全系对比表</button>
+        <button class="subtab-btn ${apTab==='prl'?'active':''}" onclick="window.__setAppleTab('prl')">PRL与结论</button>
+      </div>
+
+      ${apTab === "chart" ? `
       <div class="grid-2">
         <div class="card">
           <div class="card-title"><span>绝对算力硬碰硬（XMR RandomX）</span><small>Apple 被 x86 全面碾压</small></div>
@@ -1171,7 +1203,9 @@
           </div>
         </div>
       </div>
+      ` : ""}
 
+      ${apTab === "table" ? `
       <div class="card">
         <div class="card-title"><span>Apple M1~M6 全系 vs x86 参照（XMR 收益与回本）</span><small>${state.priceMode==='used'?'二手价':'全新价'} · ${state.elecEnabled?tier.name:'不计电费'}</small></div>
         <div class="scen-table-wrap">
@@ -1189,7 +1223,9 @@
           数据说明：M1~M4 及 M5 基础版为 Kryptex 官方实测；<b>M5 Max</b> 为 XMRig 社区实测区间均值（7.9~8.5 KH/s）；<b>M6 10核/12核</b> 目前尚无大规模 XMRig 实测上报，按 M4(4.13) → M5(4.79, +16%) 与 2nm N2 架构外推为 4.8~5.5 / 5.5~6.5 KH/s（区间中值）。
         </div>
       </div>
+      ` : ""}
 
+      ${apTab === "prl" ? `
       <div class="card">
         <div class="card-title"><span>那 Apple M6 能不能用 GPU 挖 PRL (PearlHash)？</span><small>社区有 Metal 矿工，但同样高危</small></div>
         <div style="font-size:12.5px;color:var(--text-dim);line-height:1.7;">
@@ -1209,8 +1245,8 @@
           </ul>
         </div>
       </div>
+      ` : ""}
     `;
-    bindInteractiveCharts(document.getElementById("page-coin-detail"));
   }
 
   // 生成每张 GPU / CPU 卡片的完整数据来源与可信度说明
@@ -1589,31 +1625,8 @@
     const rr = rs.risk_radar || {};
     const pColor = (c.chg_30d || 0) >= 0 ? "#10b981" : "#ef4444";
 
-    document.getElementById("page-coin-detail").innerHTML = `
-      <div class="sub-nav">
-        <button class="btn btn-sm" onclick="window.__switchTab('coins')">← 返回币种列表</button>
-        ${ticker === "PRL" ? `<button class="btn btn-sm btn-amber" onclick="window.__openForkPage()">📖 硬分叉强解释 →</button>` : `<span class="badge badge-mute">${c.role} · ${c.algo || '--'}</span>`}
-      </div>
-
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-          <div style="display:flex;gap:10px;align-items:flex-start;">
-            <div class="rating-badge rating-${rKey}" style="width:42px;height:42px;font-size:20px;">${rs.rating || '?'}</div>
-            <div>
-              <div style="font-size:18px;font-weight:800;">${c.cn_name}</div>
-              <div class="mute" style="font-size:11.5px;">${rs.rating_label || c.stability_tag} · ${c.launch_detail}</div>
-            </div>
-          </div>
-          <div style="text-align:right;flex-shrink:0;">
-            <div class="num" style="font-size:20px;font-weight:800;">${fmtPriceUsd(c.price_usd)}</div>
-            <div class="num ${(c.chg_30d||0)>=0?'green':'red'}" style="font-size:12px;font-weight:700;">${c.chg_30d!=null ? (c.chg_30d>0?'+':'')+c.chg_30d+'% (30d)' : '--'}</div>
-          </div>
-        </div>
-        <div style="font-size:13px;font-weight:600;color:var(--text);margin-top:10px;line-height:1.5;">${rs.thesis || c.history_note}</div>
-        ${rs.stock_analogy ? `<div class="analogy-box"><b class="blue">📈 股票类比：</b>${rs.stock_analogy}</div>` : ""}
-      </div>
-
-      ${(() => {
+    const cdTab = state.coinDetailTab || "chart";
+    const myRigCardHtml = (() => {
         const mr = evalMyRigsForCoin(ticker);
         const rowsHtml = mr.rows.map((x) => {
           if (!x.supported) {
@@ -1654,12 +1667,76 @@
           ${comboHtml}
           <div class="mute" style="font-size:10.5px;margin-top:6px;">提示：4070 笔记本算力按 Kryptex 实测 115W 满血版计；实际若受散热/功耗墙限制会略低，长期满载建议限充 60%~80% 并架空散热。</div>
         </div>`;
-      })()}
+      })();
+
+    const algoCardHtml = (() => {
+        const algos = window.ALGO_GUIDES || {};
+        // 精准匹配（支持别名归并）
+        let ag = algos[c.algo];
+        if (!ag && /RandomX|TariRx/i.test(c.algo || "")) ag = algos.RandomX;
+        if (!ag && /Autolykos/i.test(c.algo || "")) ag = algos.Autolykos;
+        if (!ag && /Xelis/i.test(c.algo || "")) ag = algos.Xelishashv3;
+        if (!ag && /Cuckaroo/i.test(c.algo || "")) ag = algos.Cuckaroo29;
+        if (!ag && /Ethash/i.test(c.algo || "")) ag = algos.Ethash;
+        if (!ag) return `<div class="card dim" style="font-size:12.5px;">暂无该算法的独立伪代码解析。</div>`;
+        return `<div class="card">
+          <div class="card-title">
+            <span>🧠 算法逻辑 · 抗 ASIC 原理 · 调优与收益因子</span>
+            <span class="badge badge-${ag.asic_cls}">抗ASIC：${ag.asic_level}</span>
+          </div>
+          <div style="font-size:12px;color:var(--text-dim);line-height:1.65;">
+            <div style="margin-bottom:6px;"><b style="color:var(--text);">算法名称：</b>${ag.name}（关联币种：${ag.coins}）</div>
+            <div style="margin-bottom:6px;"><b class="amber">为什么能（或不能）抗 ASIC？</b><br/>${ag.asic_why}</div>
+            <div style="margin-bottom:3px;"><b class="blue">核心计算代码逻辑（简化伪代码）：</b></div>
+            <pre class="code-block">${ag.pseudo_code}</pre>
+            <div style="margin:8px 0 6px;"><b class="green">专属超频 / 降压 / 调优方式：</b><br/>${ag.tuning}</div>
+            <div><b style="color:var(--text);">影响该币挖矿收益的主要原因（核心变量）：</b>
+              <ul style="margin:4px 0 0;padding-left:18px;">
+                ${ag.factors.map((f) => `<li>${f}</li>`).join("")}
+              </ul>
+            </div>
+          </div>
+        </div>`;
+      })();
+
+    document.getElementById("page-coin-detail").innerHTML = `
+      <div class="sub-nav">
+        <button class="btn btn-sm" onclick="window.__switchTab('coins')">← 返回币种列表</button>
+        ${ticker === "PRL" ? `<button class="btn btn-sm btn-amber" onclick="window.__openForkPage()">📖 硬分叉强解释 →</button>` : `<span class="badge badge-mute">${c.role} · ${c.algo || '--'}</span>`}
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+          <div style="display:flex;gap:10px;align-items:flex-start;">
+            <div class="rating-badge rating-${rKey}" style="width:42px;height:42px;font-size:20px;">${rs.rating || '?'}</div>
+            <div>
+              <div style="font-size:18px;font-weight:800;">${c.cn_name}</div>
+              <div class="mute" style="font-size:11.5px;">${rs.rating_label || c.stability_tag} · ${c.launch_detail}</div>
+            </div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;">
+            <div class="num" style="font-size:20px;font-weight:800;">${fmtPriceUsd(c.price_usd)}</div>
+            <div class="num ${(c.chg_30d||0)>=0?'green':'red'}" style="font-size:12px;font-weight:700;">${c.chg_30d!=null ? (c.chg_30d>0?'+':'')+c.chg_30d+'% (30d)' : '--'}</div>
+          </div>
+        </div>
+        <div style="font-size:13px;font-weight:600;color:var(--text);margin-top:10px;line-height:1.5;">${rs.thesis || c.history_note}</div>
+        ${rs.stock_analogy ? `<div class="analogy-box"><b class="blue">📈 股票类比：</b>${rs.stock_analogy}</div>` : ""}
+      </div>
 
       ${ticker === "PRL" ? `<div class="alert alert-danger" style="cursor:pointer;" onclick="window.__openForkPage()">
         <div class="alert-title">⚠️ 置顶必读：PRL PIP-3 硬分叉深度强解释</div>
         <div>包含：什么是硬分叉、旧 INT7 分支还在不在、老显卡是停挖还是降速、测试网有没有老卡在跑、以及 4 大假设结局推演。<b>点此展开专栏 →</b></div>
       </div>` : ""}
+
+      <div class="subtabs" role="tablist">
+        <button class="subtab-btn ${cdTab==='chart'?'active':''}" onclick="window.__setCoinDetailTab('chart')">行情走势</button>
+        <button class="subtab-btn ${cdTab==='fundamental'?'active':''}" onclick="window.__setCoinDetailTab('fundamental')">基本面</button>
+        <button class="subtab-btn ${cdTab==='algo'?'active':''}" onclick="window.__setCoinDetailTab('algo')">算法调优</button>
+        <button class="subtab-btn ${cdTab==='hardware'?'active':''}" onclick="window.__setCoinDetailTab('hardware')">硬件(${bestDevs.length})</button>
+      </div>
+
+      ${cdTab === "chart" ? `
+      ${myRigCardHtml}
 
       <div class="grid-4" style="margin-bottom:12px;">
         <div class="kpi">
@@ -1705,7 +1782,9 @@
           <div class="mute" style="font-size:10.5px;margin-top:4px;">算力越猛涨（如 PRL 8.59x），单张卡每日分到的币越少；老币算力锐减（0.1x）说明一旦算力回流将遭暴击。</div>
         </div>
       </div>
+      ` : ""}
 
+      ${cdTab === "fundamental" ? `
       ${rs.supply ? `<div class="card">
         <div class="card-title"><span>代币经济学（相当于股票 F10 股本与增发）</span></div>
         <div class="detail-grid" style="margin-bottom:0;">
@@ -1756,37 +1835,11 @@
         </div>
         ${rs.verdict ? `<div class="analogy-box" style="margin-top:10px;"><b>🎯 给矿工的人话建议：</b>${rs.verdict}</div>` : ""}
       </div>` : ""}
+      ` : ""}
 
-      ${(() => {
-        const algos = window.ALGO_GUIDES || {};
-        // 精准匹配（支持别名归并）
-        let ag = algos[c.algo];
-        if (!ag && /RandomX|TariRx/i.test(c.algo || "")) ag = algos.RandomX;
-        if (!ag && /Autolykos/i.test(c.algo || "")) ag = algos.Autolykos;
-        if (!ag && /Xelis/i.test(c.algo || "")) ag = algos.Xelishashv3;
-        if (!ag && /Cuckaroo/i.test(c.algo || "")) ag = algos.Cuckaroo29;
-        if (!ag && /Ethash/i.test(c.algo || "")) ag = algos.Ethash;
-        if (!ag) return "";
-        return `<div class="card">
-          <div class="card-title">
-            <span>🧠 算法逻辑 · 抗 ASIC 原理 · 调优与收益因子</span>
-            <span class="badge badge-${ag.asic_cls}">抗ASIC：${ag.asic_level}</span>
-          </div>
-          <div style="font-size:12px;color:var(--text-dim);line-height:1.65;">
-            <div style="margin-bottom:6px;"><b style="color:var(--text);">算法名称：</b>${ag.name}（关联币种：${ag.coins}）</div>
-            <div style="margin-bottom:6px;"><b class="amber">为什么能（或不能）抗 ASIC？</b><br/>${ag.asic_why}</div>
-            <div style="margin-bottom:3px;"><b class="blue">核心计算代码逻辑（简化伪代码）：</b></div>
-            <pre class="code-block">${ag.pseudo_code}</pre>
-            <div style="margin:8px 0 6px;"><b class="green">专属超频 / 降压 / 调优方式：</b><br/>${ag.tuning}</div>
-            <div><b style="color:var(--text);">影响该币挖矿收益的主要原因（核心变量）：</b>
-              <ul style="margin:4px 0 0;padding-left:18px;">
-                ${ag.factors.map((f) => `<li>${f}</li>`).join("")}
-              </ul>
-            </div>
-          </div>
-        </div>`;
-      })()}
+      ${cdTab === "algo" ? algoCardHtml : ""}
 
+      ${cdTab === "hardware" ? `
       <div class="card">
         <div class="card-title"><span>挖 ${c.ticker} 全部支持硬件（${bestDevs.length} 款）</span><small>${state.elecEnabled ? getTier().name : '不计电费'}</small></div>
         <div class="scen-table-wrap">
@@ -1810,13 +1863,17 @@
           </table>
         </div>
       </div>
+      ` : ""}
     `;
-    bindInteractiveCharts(document.getElementById("page-coin-detail"));
+    if (cdTab === "chart") {
+      bindInteractiveCharts(document.getElementById("page-coin-detail"));
+    }
   }
 
   // ---------------- PRL 硬分叉深度强解释专栏 ----------------
   function renderForkPage() {
     const fg = window.PRL_FORK_GUIDE;
+    const fkTab = state.forkTab || "qa";
     document.getElementById("page-fork").innerHTML = `
       <div class="sub-nav">
         <button class="btn btn-sm" onclick="window.__switchTab('overview')">← 返回总览</button>
@@ -1828,11 +1885,18 @@
         <div style="line-height:1.65;">${fg.tldr}</div>
       </div>
 
-      ${fg.qas.map((item) => `<div class="qa-card">
+      <div class="subtabs" role="tablist">
+        <button class="subtab-btn ${fkTab==='qa'?'active':''}" onclick="window.__setForkTab('qa')">强解释 QA</button>
+        <button class="subtab-btn ${fkTab==='matrix'?'active':''}" onclick="window.__setForkTab('matrix')">硬件与假设</button>
+        <button class="subtab-btn ${fkTab==='rtx50'?'active':''}" onclick="window.__setForkTab('rtx50')">5070 红利推演</button>
+      </div>
+
+      ${fkTab === "qa" ? fg.qas.map((item) => `<div class="qa-card">
         <div class="qa-q">${item.q}</div>
         <div class="qa-a">${item.a}</div>
-      </div>`).join("")}
+      </div>`).join("") : ""}
 
+      ${fkTab === "matrix" ? `
       <div class="card">
         <div class="card-title"><span>五大硬件阵营受影响矩阵（PIP-3 严格草案视角）</span></div>
         <div class="scen-table-wrap">
@@ -1871,8 +1935,9 @@
           <button class="btn btn-sm" style="border-color:rgba(16,185,129,0.5);color:var(--green);" onclick="window.__setScenario('fork_wl_50');window.__switchTab('gpu');">模拟：50系红利（算力腰斩×2）</button>
         </div>
       </div>
+      ` : ""}
 
-      ${(() => {
+      ${fkTab === "rtx50" ? (() => {
         const wlSlugs = [
           "nvidia-geforce-rtx-5060",
           "nvidia-geforce-rtx-5060-ti",
@@ -1918,7 +1983,7 @@
             <b>结论：</b>这更像是<b>「分叉刚落地那几天到几周」的阶段性红利窗口</b>。本来就要买 5070/5070 Ti 打游戏或跑 AI 可以当彩蛋吃；专门借钱/批量扫货赌暴利，风险远大于预期。
           </div>
         </div>`;
-      })()}
+      })() : ""}
     `;
   }
 
@@ -1998,6 +2063,11 @@
 
   // 暴露少量全局回调供内联按钮调用
   window.__switchTab = switchTab;
+  window.__setOverviewTab = (t) => { state.overviewTab = t; saveState(); renderOverview(); };
+  window.__setCnRankType = (t) => { state.cnRankType = t; saveState(); renderOverview(); };
+  window.__setCoinDetailTab = (t) => { state.coinDetailTab = t; saveState(); if (state.activeCoin) renderCoinDetail(state.activeCoin); };
+  window.__setAppleTab = (t) => { state.appleTab = t; saveState(); renderApplePage(); };
+  window.__setForkTab = (t) => { state.forkTab = t; saveState(); renderForkPage(); };
   window.__openCoin = (ticker) => openCoinDetail(ticker);
   window.__openForkPage = () => openForkPage();
   window.__setScenario = (sc) => { state.scenario = sc; saveState(); renderActiveTab(); };
@@ -2055,13 +2125,13 @@
     });
     document.getElementById("quickMinMonth").addEventListener("change", (e) => {
       state.minGpuMonth = Math.max(0, Number(e.target.value) || 0);
-      state.gpuLimit = 30;
+      state.gpuLimit = 500;
       saveState();
       renderActiveTab();
     });
     document.getElementById("btnExcludeFork").addEventListener("click", () => {
       state.excludeForkInvalid = !state.excludeForkInvalid;
-      state.gpuLimit = 30;
+      state.gpuLimit = 500;
       saveState();
       renderActiveTab();
     });
