@@ -497,6 +497,7 @@
               <div style="min-width:0;">
                 <b style="font-size:13px;">#${i + 1} ${r.dev.name.replace("GeForce ", "")}</b> ${wl}${srcTag}
                 <div class="mute num" style="font-size:10.5px;margin-top:1px;">成本 ${fmtCny(r.totalCapex)} · <span class="blue">${fmtHash(r.best.h)}</span> · ${r.best.t}</div>
+                <div class="mute num" style="font-size:10px;margin-top:1px;">月总收 <b style="color:var(--text);">${fmtCny(r.grossMonth)}</b> − 电费 ${state.elecEnabled ? fmtCny(r.elecMonth) : '免'} = <b class="${cls}">${fmtCny(r.netMonth, true)}</b></div>
               </div>
               <div style="text-align:right;flex-shrink:0;">
                 <div class="num ${cls}" style="font-size:14.5px;font-weight:800;">${r.per100Day>=0?'+':''}¥${r.per100Day.toFixed(3)}<span style="font-size:10px;font-weight:500;">/百元/天</span></div>
@@ -988,16 +989,18 @@
             <div class="dm-val num">${fmtCny(r.totalCapex)}</div>
           </div>
           <div class="dm-item">
+            <div class="dm-label">月总收入(毛)</div>
+            <div class="dm-val num blue">${fmtCny(r.grossMonth)}</div>
+            <div style="font-size:9.5px;color:var(--text-mute);" class="num">${b.totalW}W·电${state.elecEnabled ? fmtCny(b.elecMonth) : '免'}</div>
+          </div>
+          <div class="dm-item">
             <div class="dm-label">月净收益</div>
             <div class="dm-val num ${r.netMonth >= 0 ? 'green' : 'red'}">${fmtCny(r.netMonth, true)}</div>
+            <div style="font-size:9.5px;color:var(--text-mute);" class="num">年化${r.roiYearPct.toFixed(0)}%</div>
           </div>
           <div class="dm-item">
             <div class="dm-label">静态回本</div>
             <div class="dm-val num ${isFinite(r.paybackDays) && r.paybackDays <= 365 ? 'green' : isFinite(r.paybackDays) && r.paybackDays <= 730 ? 'amber' : 'red'}">${fmtDays(r.paybackDays).replace(/ \(.*\)/, '')}</div>
-          </div>
-          <div class="dm-item">
-            <div class="dm-label">功耗 / 月电费</div>
-            <div class="dm-val num">${b.totalW}W <span style="font-size:10px;color:var(--text-mute)">${state.elecEnabled ? fmtCny(b.elecMonth) : '免'}</span></div>
           </div>
         </div>
       </div>
@@ -1008,6 +1011,11 @@
           <button class="btn btn-sm btn-primary" onclick="window.__setCustomPrice('${d.slug}', this)">应用</button>
           ${r.priceInfo.isCustom ? `<button class="btn btn-sm" onclick="window.__clearCustomPrice('${d.slug}')">恢复默认</button>` : ""}
           <span class="mute" style="width:100%;font-size:11px;">参考说明：${d.p_note}（全新 ${d.p_new ? fmtCny(d.p_new) : '无/停产'} / 二手 ${d.p_used ? fmtCny(d.p_used) : '无'}）</span>
+        </div>
+        <div class="detail-grid" style="grid-template-columns:repeat(3,1fr);">
+          <div class="mini-stat"><span class="mute">月总收入 (毛)</span><b class="num blue">${fmtCny(r.grossMonth)}</b><span class="mute num">日 ${fmtCny(b.revCny)}</span></div>
+          <div class="mini-stat"><span class="mute">月电费支出</span><b class="num amber">${state.elecEnabled ? fmtCny(b.elecMonth) : '¥0 (免)'}</b><span class="mute num">${b.totalW}W</span></div>
+          <div class="mini-stat"><span class="mute">月净收益</span><b class="num ${r.netMonth>=0?'green':'red'}">${fmtCny(r.netMonth, true)}</b><span class="mute num">日 ${fmtCny(b.netDay, true)}</span></div>
         </div>
         <div class="detail-grid">
           <div class="mini-stat"><span class="mute">含电费 / 不含电费回本</span><b class="num">${fmtDays(r.paybackDays)} / ${fmtDays(r.paybackGrossDays)}</b></div>
@@ -1629,19 +1637,19 @@
                 <span class="mute num" style="font-size:10px;">${x.disabled ? 'V4拒收' : '月 ' + fmtCny(x.netDay*30, true)}</span>
               </div>
             </div>
-            <div class="num" style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:5px;padding-top:5px;border-top:1px dashed var(--border);font-size:11.5px;">
+            <div class="num" style="display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:5px;padding-top:5px;border-top:1px dashed var(--border);font-size:11.5px;">
               <span>算力 <b class="blue" style="display:inline;font-size:12px;">${fmtHash(x.h)}</b></span>
               <span>功耗 ${x.cardW}W<span class="mute">(含平台${x.totalW}W)</span></span>
-              <span>毛收 ${fmtCny(x.revCny)}/天</span>
-              <span>电费 ${state.elecEnabled ? fmtCny(x.elecDay)+'/天' : '免'}</span>
+              <span>月总收 <b class="blue" style="display:inline;font-size:11.5px;">${fmtCny(x.revCny*30)}</b><span class="mute">(日${fmtCny(x.revCny)})</span></span>
+              <span>月电费 ${state.elecEnabled ? fmtCny(x.elecDay*30) : '免'}<span class="mute">(日${state.elecEnabled ? fmtCny(x.elecDay) : '0'})</span></span>
             </div>
           </div>`;
         }).join("");
         const comboHtml = mr.combo
           ? `<div class="mini-stat" style="margin-top:8px;background:rgba(139,92,246,0.12);border-color:rgba(139,92,246,0.4);">
               <span class="purple" style="font-weight:700;">双卡同时开挖真实合并（总用电 ${mr.combo.mineKwh.toFixed(0)} 度/月重算阶梯）</span>
-              <b class="num ${mr.combo.netDay>=0?'green':'red'}" style="font-size:14px;">合计毛收 ${fmtCny(mr.combo.sumRev)} − 电费 ${fmtCny(mr.combo.elecDay)} = ${fmtCny(mr.combo.netDay,true)}/天（月 ${fmtCny(mr.combo.netDay*30,true)}）</b>
-              <span class="mute" style="font-size:10.5px;">合并功耗 ${mr.combo.sumW}W · 最高第 ${mr.combo.hitTier} 档 · 边际均价 ${state.elecEnabled ? '¥'+mr.combo.avgRate.toFixed(3)+'/度' : '未计电费'}</span>
+              <b class="num ${mr.combo.netDay>=0?'green':'red'}" style="font-size:13.5px;">月总收入 ${fmtCny(mr.combo.sumRev*30)} − 月电费 ${fmtCny(mr.combo.elecMonth)} = 月净赚 ${fmtCny(mr.combo.netDay*30,true)}</b>
+              <span class="mute num" style="font-size:10.5px;">日均：总收 ${fmtCny(mr.combo.sumRev)} − 电费 ${fmtCny(mr.combo.elecDay)} = ${fmtCny(mr.combo.netDay,true)} · 合并 ${mr.combo.sumW}W · 第 ${mr.combo.hitTier} 档（¥${mr.combo.avgRate.toFixed(3)}/度）</span>
             </div>`
           : "";
         return `<div class="card" style="border-color:rgba(139,92,246,0.45);">
