@@ -82,6 +82,8 @@
     cpuLimit: 30,
     // 币种筛选
     coinFilter: "all", // all | GPU | CPU
+    roiScope: "home", // home (只考虑家用级) | all (全部硬件含矿卡/服务器/算力卡)
+    roiType: "both", // both | gpu | cpu
     activeCoin: null, // 当前查看的币种 ticker（进入独立子界面）
     showForkPage: false, // 是否查看 PRL 硬分叉强解释专栏
     // 自定义设备价格覆盖 { slug: number }
@@ -406,6 +408,90 @@
     else if (state.tab === "coins") renderCoinsPage();
   }
 
+  // 判断是否属于普通家庭可买可装的「家用级」硬件（排除纯矿卡、数据中心卡、服务器多路平台）
+  function isHomeGrade(dev, isGpu) {
+    const n = (dev.name || "").toUpperCase();
+    if (isGpu) {
+      return !/CMP\s|\bH100\b|\bH200\b|\bB100\b|\bB200\b|\bB300\b|\bA100\b|\bA800\b|\bL40|\bGB10\b|\bMI\d{3}|\bRTX PRO\b|6000 ADA|5000 ADA|4500 ADA|4000 ADA|\bT4\b|\bV100\b|\bP100\b|\bP40\b|TESLA|QUADRO|DGX/i.test(n);
+    }
+    return !/EPYC|THREADRIPPER PRO|XEON|BC-250/i.test(n);
+  }
+
+  // 全局回调：切换每百元收益榜口径
+  window.__setRoiScope = (sc) => { state.roiScope = sc; saveState(); renderOverview(); };
+  window.__setRoiType = (tp) => { state.roiType = tp; saveState(); renderOverview(); };
+
+  function renderRoiPer100Card() {
+    let pool = [];
+    if (state.roiType === "both" || state.roiType === "gpu") {
+      pool.push(...DATA.gpus.map((g) => evaluateDevice(g, true, state.scenario)));
+    }
+    if (state.roiType === "both" || state.roiType === "cpu") {
+      pool.push(...DATA.cpus.map((c) => evaluateDevice(c, false, state.scenario)));
+    }
+    if (state.roiScope === "home") {
+      pool = pool.filter((r) => isHomeGrade(r.dev, r.isGpu));
+    }
+    const ranked = pool
+      .filter((r) => r.totalCapex > 0 && r.best)
+      .map((r) => ({
+        ...r,
+        per100Day: (r.best.netDay / r.totalCapex) * 100,
+        per100Month: (r.best.netDay * 30 / r.totalCapex) * 100,
+        per100GrossDay: (r.best.revCny / r.totalCapex) * 100,
+      }))
+      .sort((a, b) => b.per100Day - a.per100Day)
+      .slice(0, 12);
+
+    const maxPos = Math.max(...ranked.map((r) => Math.max(0, r.per100Day)), 0.1);
+    return `<div class="card">
+      <div class="card-title">
+        <span>💰 每 ¥100 投入收益榜（资本效率排行）</span>
+        <small>${state.priceMode === 'used' ? '二手价' : '全新价'} · ${state.elecEnabled ? '扣阶梯电费' : '不计电费'}</small>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;align-items:center;">
+        <div class="seg">
+          <button class="${state.roiScope==='home'?'active':''}" onclick="window.__setRoiScope('home')">只考虑家用级</button>
+          <button class="${state.roiScope==='all'?'active':''}" onclick="window.__setRoiScope('all')">全部硬件(含矿卡/服务器)</button>
+        </div>
+        <div class="seg">
+          <button class="${state.roiType==='both'?'active':''}" onclick="window.__setRoiType('both')">GPU+CPU</button>
+          <button class="${state.roiType==='gpu'?'active':''}" onclick="window.__setRoiType('gpu')">仅GPU</button>
+          <button class="${state.roiType==='cpu'?'active':''}" onclick="window.__setRoiType('cpu')">仅CPU</button>
+        </div>
+      </div>
+      <div class="mute" style="font-size:11px;margin-bottom:8px;">
+        ${state.roiScope === 'home'
+          ? '已剔除 CMP 纯矿卡、H100/B200/RTX PRO 等数据中心卡、EPYC/Xeon/Threadripper PRO 服务器平台，仅对比普通家庭买得到、插得上的设备。'
+          : '包含 CMP 矿卡、EPYC 洋垃圾、H100/B200 等全部设备。注意：纯矿卡无视频输出且风险极高，服务器平台还需考虑噪音与专用主板内存。'}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:7px;">
+        ${ranked.map((r, i) => {
+          const cls = r.per100Day >= 0 ? "green" : "red";
+          const wl = r.isGpu ? (r.dev.prl_fork === "whitelist" ? '<span class="badge badge-green">WL</span>' : '<span class="badge badge-red">排除</span>') : '<span class="badge badge-blue">CPU</span>';
+          const srcTag = r.dev.p_src === "cn" ? "" : ' <span class="badge badge-mute">估算</span>';
+          const pct = Math.max(0, Math.min(100, (r.per100Day / maxPos) * 100));
+          return `<div style="background:var(--bg-elev);border:1px solid var(--border);border-radius:10px;padding:9px 11px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div style="min-width:0;">
+                <b style="font-size:13px;">#${i + 1} ${r.dev.name.replace("GeForce ", "")}</b> ${wl}${srcTag}
+                <div class="mute num" style="font-size:10.5px;margin-top:1px;">成本 ${fmtCny(r.totalCapex)} · <span class="blue">${fmtHash(r.best.h)}</span> · ${r.best.t}</div>
+              </div>
+              <div style="text-align:right;flex-shrink:0;">
+                <div class="num ${cls}" style="font-size:14.5px;font-weight:800;">${r.per100Day>=0?'+':''}¥${r.per100Day.toFixed(3)}<span style="font-size:10px;font-weight:500;">/百元/天</span></div>
+                <div class="mute num" style="font-size:10.5px;">月 ${r.per100Month>=0?'+':''}¥${r.per100Month.toFixed(2)} · 年化 <b class="${cls}">${r.roiYearPct.toFixed(1)}%</b> · ${fmtDays(r.paybackDays).replace(/ \(.*\)/, '')}</div>
+              </div>
+            </div>
+            <div style="height:4px;background:var(--card);border-radius:4px;margin-top:6px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:${r.per100Day>=0?'var(--green)':'var(--red)'};"></div></div>
+          </div>`;
+        }).join("")}
+      </div>
+      <div class="mute" style="font-size:10.5px;margin-top:6px;">
+        口径：每百元日净利 = (日净收益 ÷ 硬件含平台总成本) × 100。<b>高资本效率 ≠ 低风险</b>，排前面的老卡大多重度依赖 PRL，切换顶部情景可立刻看分叉后洗牌！
+      </div>
+    </div>`;
+  }
+
   // ---------------- 总览页面 ----------------
   function renderOverview() {
     const gpusCur = DATA.gpus.map((g) => evaluateDevice(g, true, "current"));
@@ -569,6 +655,8 @@
           </table>
         </div>
       </div>
+
+      ${renderRoiPer100Card()}
 
       <div class="grid-2">
         <div class="card">
@@ -1638,6 +1726,36 @@
         </div>
         ${rs.verdict ? `<div class="analogy-box" style="margin-top:10px;"><b>🎯 给矿工的人话建议：</b>${rs.verdict}</div>` : ""}
       </div>` : ""}
+
+      ${(() => {
+        const algos = window.ALGO_GUIDES || {};
+        // 精准匹配（支持别名归并）
+        let ag = algos[c.algo];
+        if (!ag && /RandomX|TariRx/i.test(c.algo || "")) ag = algos.RandomX;
+        if (!ag && /Autolykos/i.test(c.algo || "")) ag = algos.Autolykos;
+        if (!ag && /Xelis/i.test(c.algo || "")) ag = algos.Xelishashv3;
+        if (!ag && /Cuckaroo/i.test(c.algo || "")) ag = algos.Cuckaroo29;
+        if (!ag && /Ethash/i.test(c.algo || "")) ag = algos.Ethash;
+        if (!ag) return "";
+        return `<div class="card">
+          <div class="card-title">
+            <span>🧠 算法逻辑 · 抗 ASIC 原理 · 调优与收益因子</span>
+            <span class="badge badge-${ag.asic_cls}">抗ASIC：${ag.asic_level}</span>
+          </div>
+          <div style="font-size:12px;color:var(--text-dim);line-height:1.65;">
+            <div style="margin-bottom:6px;"><b style="color:var(--text);">算法名称：</b>${ag.name}（关联币种：${ag.coins}）</div>
+            <div style="margin-bottom:6px;"><b class="amber">为什么能（或不能）抗 ASIC？</b><br/>${ag.asic_why}</div>
+            <div style="margin-bottom:3px;"><b class="blue">核心计算代码逻辑（简化伪代码）：</b></div>
+            <pre class="code-block">${ag.pseudo_code}</pre>
+            <div style="margin:8px 0 6px;"><b class="green">专属超频 / 降压 / 调优方式：</b><br/>${ag.tuning}</div>
+            <div><b style="color:var(--text);">影响该币挖矿收益的主要原因（核心变量）：</b>
+              <ul style="margin:4px 0 0;padding-left:18px;">
+                ${ag.factors.map((f) => `<li>${f}</li>`).join("")}
+              </ul>
+            </div>
+          </div>
+        </div>`;
+      })()}
 
       <div class="card">
         <div class="card-title"><span>挖 ${c.ticker} 日净利 Top 6 硬件（按你当前电价/口径）</span><small>${state.elecEnabled ? getTier().name : '不计电费'}</small></div>
