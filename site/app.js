@@ -27,6 +27,8 @@
     cpuLimit: 30,
     // 币种筛选
     coinFilter: "all", // all | GPU | CPU
+    activeCoin: null, // 当前查看的币种 ticker（进入独立子界面）
+    showForkPage: false, // 是否查看 PRL 硬分叉强解释专栏
     // 自定义设备价格覆盖 { slug: number }
     customPrices: {},
     // 在线刷新的汇率倍比
@@ -199,7 +201,8 @@
     if (v == null || !isFinite(v)) return "--";
     const sign = showSign ? (v > 0 ? "+" : v < 0 ? "-" : "") : v < 0 ? "-" : "";
     const abs = Math.abs(v);
-    if (abs >= 10000) return `${sign}¥${(abs / 10000).toFixed(2)}万`;
+    if (abs >= 1e8) return `${sign}¥${(abs / 1e8).toFixed(2)}亿`;
+    if (abs >= 10000) return `${sign}¥${(abs / 10000).toFixed(1)}万`;
     if (abs >= 100) return `${sign}¥${abs.toFixed(0)}`;
     if (abs >= 10) return `${sign}¥${abs.toFixed(1)}`;
     return `${sign}¥${abs.toFixed(2)}`;
@@ -221,7 +224,7 @@
 
   function fmtHash(h) {
     if (!h) return "--";
-    const units = ["H/s", "KH/s", "MH/s", "GH/s", "TH/s", "PH/s"];
+    const units = ["H/s", "KH/s", "MH/s", "GH/s", "TH/s", "PH/s", "EH/s", "ZH/s"];
     let idx = 0;
     let v = h;
     while (v >= 1000 && idx < units.length - 1) { v /= 1000; idx++; }
@@ -285,8 +288,13 @@
   }
 
   // 切换 Tab
-  function switchTab(tab) {
+  function switchTab(tab, fromHash = false) {
     state.tab = tab;
+    state.activeCoin = null;
+    state.showForkPage = false;
+    if (!fromHash && location.hash) {
+      history.pushState(null, "", location.pathname + location.search);
+    }
     saveState();
     document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${tab}`));
     document.querySelectorAll(".tab-btn, .bnav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
@@ -294,8 +302,37 @@
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
+  function openCoinDetail(ticker, fromHash = false) {
+    if (!DATA.coins[ticker]) return;
+    state.activeCoin = ticker;
+    state.showForkPage = false;
+    if (!fromHash) {
+      location.hash = `coin/${encodeURIComponent(ticker)}`;
+    }
+    document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-coin-detail"));
+    document.querySelectorAll(".tab-btn, .bnav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "coins"));
+    renderQuickbar();
+    renderCoinDetail(ticker);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function openForkPage(fromHash = false) {
+    state.activeCoin = null;
+    state.showForkPage = true;
+    if (!fromHash) {
+      location.hash = "fork/prl";
+    }
+    document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-fork"));
+    document.querySelectorAll(".tab-btn, .bnav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "coins"));
+    renderQuickbar();
+    renderForkPage();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
   function renderActiveTab() {
     renderQuickbar();
+    if (state.showForkPage) { renderForkPage(); return; }
+    if (state.activeCoin) { renderCoinDetail(state.activeCoin); return; }
     if (state.tab === "overview") renderOverview();
     else if (state.tab === "gpu") renderDevicePage(true);
     else if (state.tab === "cpu") renderDevicePage(false);
@@ -382,6 +419,7 @@
           <button class="btn btn-sm ${state.scenario === 'fork_base' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_base')">模拟分叉·切次优币</button>
           <button class="btn btn-sm ${state.scenario === 'fork_squeeze50' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze50')">分叉+挤兑(-50%)</button>
           <button class="btn btn-sm ${state.scenario === 'fork_squeeze80' ? 'btn-amber' : ''}" onclick="window.__setScenario('fork_squeeze80')">极端踩踏(-80%)</button>
+          <button class="btn btn-sm btn-primary" onclick="window.__openForkPage()">📖 硬分叉强解释 & 四大假设 →</button>
         </div>
       </div>
 
@@ -925,8 +963,9 @@
     `;
   }
 
-  // ---------------- 币种波动与风险页面 ----------------
+  // ---------------- 币种波动与风险页面（列表） ----------------
   function renderCoinsPage() {
+    const RESEARCH = window.COIN_RESEARCH || {};
     const coins = Object.values(DATA.coins).filter((c) => {
       if (state.coinFilter === "all") return true;
       return c.role.includes(state.coinFilter);
@@ -934,9 +973,13 @@
     coins.sort((a, b) => (b.workers || 0) - (a.workers || 0));
 
     document.getElementById("page-coins").innerHTML = `
+      <div class="alert alert-danger" style="cursor:pointer;" onclick="window.__openForkPage()">
+        <div class="alert-title">📖 专题：Pearl (PRL) 硬分叉到底是怎么回事？</div>
+        <div>什么是硬分叉？旧 INT7 分支还在不在？老显卡是完全不能跑还是效率变低？测试网有老卡在跑吗？<b>点此看强解释与 4 大结局假设推演 →</b></div>
+      </div>
       <div class="alert alert-info">
-        <div class="alert-title">📊 怎么看币种“收益是否稳定”？</div>
-        <div>挖矿日收益 ≈ <b>币价 × 日产出 ÷ 全网算力</b>。过去一年，PRL 全网算力暴涨 <b>8.59x</b>，吸走了 CFX/XEL/RVN/ERG 等老币 <b>84%~92%</b> 的算力；而只有 <b>XMR（门罗币）</b>全年算力 <b>0.98x</b> 保持极度稳定。下方的折线图展示了真实 <b>30 天币价</b> 与 <b>1 年/上线至今全网算力</b> 走势。</div>
+        <div class="alert-title">📊 股票式个股投研视图</div>
+        <div>点击下方任意币种卡片，可进入<b>独立深度分析子界面</b>：含长期生命周期走势、代币经济学（每日新币抛压）、五维风险雷达、历史大事记时间轴、多空逻辑与最佳挖矿硬件联动推荐。</div>
       </div>
       <div class="chip-row" style="margin-bottom:12px;">
         <button class="chip ${state.coinFilter==='all'?'active':''}" onclick="window.__setCoinFilter('all')">全部 (${Object.keys(DATA.coins).length})</button>
@@ -945,17 +988,21 @@
       </div>
       <div class="coin-grid">
         ${coins.map((c) => {
+          const rs = RESEARCH[c.ticker] || {};
+          const rKey = (rs.rating || "C")[0];
           const pColor = (c.chg_30d || 0) >= 0 ? "#10b981" : "#ef4444";
           const hColor = c.net_growth_x > 2 ? "#f59e0b" : c.net_growth_x < 0.5 ? "#8b5cf6" : "#3b82f6";
-          return `<div class="coin-card">
+          return `<div class="coin-card clickable" onclick="window.__openCoin('${c.ticker}')">
             <div class="coin-head">
-              <div>
-                <div class="coin-title">
-                  <span>${c.cn_name}</span>
-                  <span class="badge badge-mute">${c.role}</span>
-                  <span class="badge ${c.risk_score>=4.5?'badge-red':c.risk_score>=3.5?'badge-amber':'badge-green'}">${c.risk_label} ${stars(c.risk_score)}</span>
+              <div style="display:flex;gap:9px;align-items:flex-start;min-width:0;">
+                <div class="rating-badge rating-${rKey}" title="投研评级">${rs.rating || '?'}</div>
+                <div style="min-width:0;">
+                  <div class="coin-title">
+                    <span>${c.cn_name}</span>
+                    <span class="badge badge-mute">${c.role}</span>
+                  </div>
+                  <div class="mute" style="font-size:11px;margin-top:2px;">${rs.rating_label || c.stability_tag} · ${c.launch_detail}</div>
                 </div>
-                <div class="mute" style="font-size:11px;margin-top:2px;">${c.algo || '--'} · ${c.launch_detail} · ${c.stability_tag}</div>
               </div>
               <div class="coin-price">
                 <b class="num">${fmtPriceUsd(c.price_usd)}</b>
@@ -964,7 +1011,7 @@
             </div>
             <div class="coin-stats">
               <div class="cs-box"><span>市值</span><b class="num">${fmtMcap(c.market_cap_usd)}</b></div>
-              <div class="cs-box"><span>年化波动率</span><b class="num">${c.ann_vol!=null ? c.ann_vol+'%' : '--'}</b></div>
+              <div class="cs-box"><span>年化波动</span><b class="num">${c.ann_vol!=null ? c.ann_vol+'%' : '--'}</b></div>
               <div class="cs-box"><span>30天回撤</span><b class="num red">${c.mdd_30d!=null ? c.mdd_30d+'%' : '--'}</b></div>
               <div class="cs-box"><span>矿机·抽水</span><b class="num">${c.workers ? (c.workers>=1000?(c.workers/1000).toFixed(0)+'k':c.workers) : '--'}·${c.fee!=null?(c.fee*100).toFixed(0)+'%':'--'}</b></div>
             </div>
@@ -978,9 +1025,289 @@
                 ${buildSparkSVG(c.h_series, hColor)}
               </div>
             </div>
-            <div class="coin-note">${c.history_note}</div>
+            <div class="coin-note">${rs.thesis || c.history_note}</div>
+            <div class="coin-cta">
+              <span>${rs.exchanges ? '深度·' + rs.exchanges.slice(0, 18) + (rs.exchanges.length>18?'…':'') : '查看详情'}</span>
+              <span>进入股票级投研报告 →</span>
+            </div>
           </div>`;
         }).join("")}
+      </div>
+    `;
+  }
+
+  // ---------------- 独立币种股票级深度投研子界面 ----------------
+  function buildBigSVG(series, color, logScale = false, fmtFn = fmtPriceUsd) {
+    if (!series || series.length < 2) {
+      return `<div class="dim" style="text-align:center;padding:30px 0;font-size:12px;">暂无足够历史序列</div>`;
+    }
+    const rawVals = series.map((p) => p[1]);
+    const vals = logScale ? rawVals.map((v) => Math.log10(Math.max(v, 1e-12))) : rawVals;
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const span = max - min || 1;
+    const w = 340, h = 116, padT = 14, padB = 10;
+    const pts = vals.map((v, i) => {
+      const x = (i / (vals.length - 1)) * w;
+      const y = padT + (1 - (v - min) / span) * (h - padT - padB);
+      return [x, y, rawVals[i], series[i][0]];
+    });
+    const dLine = "M" + pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" L");
+    const dArea = `${dLine} L${w},${h} L0,${h} Z`;
+    const first = pts[0], last = pts[pts.length - 1];
+    const peakPt = pts.reduce((a, b) => (b[2] > a[2] ? b : a), pts[0]);
+    return `<div class="big-chart">
+      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        <path d="${dArea}" fill="${color}" fill-opacity="0.16" />
+        <path d="${dLine}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" />
+        <circle cx="${peakPt[0].toFixed(1)}" cy="${peakPt[1].toFixed(1)}" r="3.2" fill="#f59e0b" />
+        <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.5" fill="${color}" />
+      </svg>
+      <div class="chart-axis">
+        <span>${first[3]} (${fmtFn(first[2])})</span>
+        <span class="amber">峰值 ${peakPt[3]} (${fmtFn(peakPt[2])})</span>
+        <span>${last[3]} (${fmtFn(last[2])})</span>
+      </div>
+    </div>`;
+  }
+
+  function renderCoinDetail(ticker) {
+    const c = DATA.coins[ticker];
+    const rs = (window.COIN_RESEARCH || {})[ticker] || {};
+    const rKey = (rs.rating || "C")[0];
+    const fx = getUsdCny();
+    const dailyEmissionUsd = c.daily_emission && c.price_usd ? c.daily_emission * c.price_usd : null;
+    const annInflationPct = dailyEmissionUsd && c.market_cap_usd > 0 ? (dailyEmissionUsd * 365 / c.market_cap_usd) * 100 : null;
+
+    // 推荐硬件（从当前全部 GPU / CPU 中筛选支持此币种并按你当前电价/价格计算的 Top 6）
+    const isCpuOnly = c.role === "CPU";
+    const poolList = isCpuOnly ? DATA.cpus : (c.role === "GPU/CPU" ? [...DATA.gpus, ...DATA.cpus] : DATA.gpus);
+    const bestDevs = poolList
+      .filter((d) => d.coins.some((ce) => ce.t === ticker))
+      .map((d) => {
+        const isGpu = !!(d.arch || d.prl_fork);
+        const ev = evaluateDevice(d, isGpu, "current");
+        const ce = ev.coins.find((x) => x.t === ticker);
+        return { d, isGpu, ev, ce };
+      })
+      .filter((x) => x.ce)
+      .sort((a, b) => b.ce.netDay - a.ce.netDay)
+      .slice(0, 6);
+
+    const radarNames = [
+      ["basic", "基本面风险"],
+      ["liquidity", "流动性/滑点风险"],
+      ["delist", "合规/下架风险"],
+      ["tech", "技术与分叉风险"],
+      ["dilution", "增发/算力稀释"],
+    ];
+    const rr = rs.risk_radar || {};
+    const pColor = (c.chg_30d || 0) >= 0 ? "#10b981" : "#ef4444";
+
+    document.getElementById("page-coin-detail").innerHTML = `
+      <div class="sub-nav">
+        <button class="btn btn-sm" onclick="window.__switchTab('coins')">← 返回币种列表</button>
+        ${ticker === "PRL" ? `<button class="btn btn-sm btn-amber" onclick="window.__openForkPage()">📖 硬分叉强解释 →</button>` : `<span class="badge badge-mute">${c.role} · ${c.algo || '--'}</span>`}
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+          <div style="display:flex;gap:10px;align-items:flex-start;">
+            <div class="rating-badge rating-${rKey}" style="width:42px;height:42px;font-size:20px;">${rs.rating || '?'}</div>
+            <div>
+              <div style="font-size:18px;font-weight:800;">${c.cn_name}</div>
+              <div class="mute" style="font-size:11.5px;">${rs.rating_label || c.stability_tag} · ${c.launch_detail}</div>
+            </div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;">
+            <div class="num" style="font-size:20px;font-weight:800;">${fmtPriceUsd(c.price_usd)}</div>
+            <div class="num ${(c.chg_30d||0)>=0?'green':'red'}" style="font-size:12px;font-weight:700;">${c.chg_30d!=null ? (c.chg_30d>0?'+':'')+c.chg_30d+'% (30d)' : '--'}</div>
+          </div>
+        </div>
+        <div style="font-size:13px;font-weight:600;color:var(--text);margin-top:10px;line-height:1.5;">${rs.thesis || c.history_note}</div>
+        ${rs.stock_analogy ? `<div class="analogy-box"><b class="blue">📈 股票类比：</b>${rs.stock_analogy}</div>` : ""}
+      </div>
+
+      ${ticker === "PRL" ? `<div class="alert alert-danger" style="cursor:pointer;" onclick="window.__openForkPage()">
+        <div class="alert-title">⚠️ 置顶必读：PRL PIP-3 硬分叉深度强解释</div>
+        <div>包含：什么是硬分叉、旧 INT7 分支还在不在、老显卡是停挖还是降速、测试网有没有老卡在跑、以及 4 大假设结局推演。<b>点此展开专栏 →</b></div>
+      </div>` : ""}
+
+      <div class="grid-4" style="margin-bottom:12px;">
+        <div class="kpi">
+          <div class="kpi-label">流通市值</div>
+          <div class="kpi-val num" style="font-size:17px;">${fmtMcap(c.market_cap_usd)}</div>
+          <div class="kpi-sub">折合 ${c.market_cap_usd ? fmtCny(c.market_cap_usd * fx) : '--'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">每日新币抛压</div>
+          <div class="kpi-val num amber" style="font-size:17px;">${dailyEmissionUsd ? fmtMcap(dailyEmissionUsd) : '--'}</div>
+          <div class="kpi-sub">${c.daily_emission ? Math.round(c.daily_emission).toLocaleString() + ' 枚/天' : '类似每日定增解锁'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">估算年化增发率</div>
+          <div class="kpi-val num ${annInflationPct > 30 ? 'red' : annInflationPct > 5 ? 'amber' : 'green'}" style="font-size:17px;">${annInflationPct != null ? annInflationPct.toFixed(1) + '%' : '--'}</div>
+          <div class="kpi-sub">相对当前流通市值</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">矿池活跃 / 抽水</div>
+          <div class="kpi-val num" style="font-size:17px;">${c.workers ? (c.workers>=1000?(c.workers/1000).toFixed(1)+'k':c.workers) : '--'}</div>
+          <div class="kpi-sub">${c.fee_type || ''} ${c.fee!=null ? (c.fee*100).toFixed(0)+'%' : ''}</div>
+        </div>
+      </div>
+
+      ${rs.milestones && rs.milestones.length >= 2 ? `<div class="card">
+        <div class="card-title"><span>长期历史周期关键锚点（对数坐标）</span><small>看清跨越牛熊的位置</small></div>
+        ${buildBigSVG(rs.milestones, "#8b5cf6", true)}
+        <div class="detail-grid" style="margin-top:8px;margin-bottom:0;">
+          <div class="mini-stat"><span class="mute">历史最高 (ATH)</span><b class="amber">${rs.ath || '--'}</b></div>
+          <div class="mini-stat"><span class="mute">历史最低 (ATL)</span><b>${rs.atl || '--'}</b></div>
+        </div>
+        ${rs.dd_note ? `<div class="mute" style="font-size:11px;margin-top:6px;">${rs.dd_note}（注：长期曲线采用历史关键事件锚点对数缩放，以便同时看清 0.1 到 798 美元级别跨越。）</div>` : ""}
+      </div>` : ""}
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title"><span>近 30 天真实币价走势</span><small>年化波动 ${c.ann_vol!=null?c.ann_vol+'%':'--'} · 回撤 ${c.mdd_30d!=null?c.mdd_30d+'%':'--'}</small></div>
+          ${buildBigSVG(c.p_series, pColor, false)}
+        </div>
+        <div class="card">
+          <div class="card-title"><span>${c.net_days ? c.net_days + ' 天全网算力走势' : '全网算力'}</span><small>期初期末比 ${c.net_growth_x!=null?c.net_growth_x+'x':'--'}</small></div>
+          ${buildBigSVG(c.h_series, c.net_growth_x > 2 ? "#f59e0b" : c.net_growth_x < 0.5 ? "#8b5cf6" : "#3b82f6", false, fmtHash)}
+          <div class="mute" style="font-size:10.5px;margin-top:4px;">算力越猛涨（如 PRL 8.59x），单张卡每日分到的币越少；老币算力锐减（0.1x）说明一旦算力回流将遭暴击。</div>
+        </div>
+      </div>
+
+      ${rs.supply ? `<div class="card">
+        <div class="card-title"><span>代币经济学（相当于股票 F10 股本与增发）</span></div>
+        <div class="detail-grid" style="margin-bottom:0;">
+          <div class="mini-stat"><span class="mute">最大供应量</span><b>${rs.supply.max}</b></div>
+          <div class="mini-stat"><span class="mute">当前流通量</span><b>${rs.supply.circ}</b></div>
+          <div class="mini-stat"><span class="mute">预挖 / VC 占比</span><b>${rs.supply.premine}</b></div>
+          <div class="mini-stat"><span class="mute">减半 / 排放机制</span><b>${rs.supply.halving}</b></div>
+        </div>
+        <div class="mini-stat" style="margin-top:8px;"><span class="mute">主要交易场所与变现流动性</span><b>${rs.exchanges || '--'}</b></div>
+      </div>` : ""}
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title"><span>五维风险雷达（1=低风险，5=极高危）</span></div>
+          ${radarNames.map(([k, label]) => {
+            const val = rr[k] || 3;
+            const col = val >= 4 ? "var(--red)" : val >= 3 ? "var(--amber)" : "var(--green)";
+            return `<div class="bar-row">
+              <div class="bar-head"><span>${label}</span><span class="num" style="color:${col};font-weight:700;">${val} / 5</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:${val*20}%;background:${col};"></div></div>
+            </div>`;
+          }).join("")}
+          ${rs.risk_explain ? `<div class="mute" style="font-size:11.5px;margin-top:6px;line-height:1.55;">${rs.risk_explain}</div>` : ""}
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>重大历史事件时间轴</span></div>
+          <div class="timeline">
+            ${(rs.timeline || []).map((t) => `<div class="tl-item">
+              <div><span class="tl-date">${t.date}</span><span class="tl-event">${t.event}</span></div>
+              <div class="tl-impact">${t.impact}</div>
+            </div>`).join("") || `<div class="dim" style="font-size:12px;">${c.history_note}</div>`}
+          </div>
+        </div>
+      </div>
+
+      ${(rs.bull || rs.bear) ? `<div class="card">
+        <div class="card-title"><span>多空核心逻辑 & 矿工操作结论</span></div>
+        <div class="bull-bear-grid">
+          <div class="bb-card bb-bull">
+            <b class="green">▲ 看多 / 支撑理由</b>
+            <ul>${(rs.bull || []).map((x) => `<li>${x}</li>`).join("")}</ul>
+          </div>
+          <div class="bb-card bb-bear">
+            <b class="red">▼ 看空 / 致命风险</b>
+            <ul>${(rs.bear || []).map((x) => `<li>${x}</li>`).join("")}</ul>
+          </div>
+        </div>
+        ${rs.verdict ? `<div class="analogy-box" style="margin-top:10px;"><b>🎯 给矿工的人话建议：</b>${rs.verdict}</div>` : ""}
+      </div>` : ""}
+
+      <div class="card">
+        <div class="card-title"><span>挖 ${c.ticker} 日净利 Top 6 硬件（按你当前电价/口径）</span><small>${state.elecEnabled ? getTier().name : '不计电费'}</small></div>
+        <div class="scen-table-wrap">
+          <table class="scen-table" style="min-width:500px;">
+            <thead><tr><th>硬件</th><th>算力</th><th>卡/U功耗</th><th>日毛收</th><th>日净利</th><th>静态回本</th></tr></thead>
+            <tbody>
+              ${bestDevs.map(({ d, isGpu, ev, ce }) => {
+                const pb = ce.netDay > 0 && ev.totalCapex > 0 ? ev.totalCapex / ce.netDay : Infinity;
+                return `<tr>
+                  <td><b>${d.name.replace("GeForce ", "")}</b> ${isGpu && d.prl_fork==='excluded' ? '<span class="badge badge-red">PRL排除</span>' : ''}</td>
+                  <td class="num">${fmtHash(ce.h)}</td>
+                  <td class="num">${ce.p}W</td>
+                  <td class="num">${fmtCny(ce.revCny)}</td>
+                  <td class="num ${ce.netDay>=0?'green':'red'}"><b>${fmtCny(ce.netDay, true)}</b></td>
+                  <td class="num dim">${fmtDays(pb).replace(/ \(.*\)/, '')}</td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------------- PRL 硬分叉深度强解释专栏 ----------------
+  function renderForkPage() {
+    const fg = window.PRL_FORK_GUIDE;
+    document.getElementById("page-fork").innerHTML = `
+      <div class="sub-nav">
+        <button class="btn btn-sm" onclick="window.__switchTab('overview')">← 返回总览</button>
+        <button class="btn btn-sm btn-primary" onclick="window.__openCoin('PRL')">看 PRL 股票级研报 →</button>
+      </div>
+
+      <div class="alert alert-danger">
+        <div class="alert-title">⚡ ${fg.title}（${fg.updated}）</div>
+        <div style="line-height:1.65;">${fg.tldr}</div>
+      </div>
+
+      ${fg.qas.map((item) => `<div class="qa-card">
+        <div class="qa-q">${item.q}</div>
+        <div class="qa-a">${item.a}</div>
+      </div>`).join("")}
+
+      <div class="card">
+        <div class="card-title"><span>五大硬件阵营受影响矩阵（PIP-3 严格草案视角）</span></div>
+        <div class="scen-table-wrap">
+          <table class="scen-table" style="min-width:600px;">
+            <thead><tr><th>硬件阵营</th><th>代表型号</th><th>原生 FP8</th><th>草案状态</th><th>真实影响</th></tr></thead>
+            <tbody>
+              ${fg.matrix.map((m) => `<tr>
+                <td><b>${m.group}</b></td>
+                <td style="white-space:normal;max-width:170px;text-align:left;">${m.examples}</td>
+                <td>${m.fp8}</td>
+                <td><span class="badge badge-${m.cls}">${m.status}</span></td>
+                <td style="white-space:normal;max-width:220px;text-align:left;color:var(--text-dim);">${m.impact}</td>
+              </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>四种结局假设推演（像做股票情景分析一样看分叉）</span></div>
+        ${fg.hypotheses.map((h) => `<div class="hyp-card hyp-${h.cls}">
+          <div class="hyp-head">
+            <span>${h.name}</span>
+            <span class="badge badge-${h.cls}">${h.prob}</span>
+          </div>
+          <div style="margin-bottom:5px;"><b>情景设定：</b>${h.desc}</div>
+          <div class="dim">
+            • <b>对白名单新卡（50系/H100/B200）：</b>${h.wlImpact}<br/>
+            • <b>对老显卡（40/30/20/CMP/AMD）：</b>${h.oldImpact}<br/>
+            • <b>对币价与盘面：</b>${h.coinImpact}
+          </div>
+        </div>`).join("")}
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
+          <button class="btn btn-sm btn-amber" onclick="window.__setScenario('fork_base');window.__switchTab('gpu');">去 GPU 榜模拟：假设A（老卡切次优币）</button>
+          <button class="btn btn-sm btn-primary" onclick="window.__setScenario('fork_squeeze80');window.__switchTab('gpu');">去 GPU 榜模拟：极端踩踏(-80%)</button>
+        </div>
       </div>
     `;
   }
@@ -1059,6 +1386,8 @@
 
   // 暴露少量全局回调供内联按钮调用
   window.__switchTab = switchTab;
+  window.__openCoin = (ticker) => openCoinDetail(ticker);
+  window.__openForkPage = () => openForkPage();
   window.__setScenario = (sc) => { state.scenario = sc; saveState(); renderActiveTab(); };
   window.__setCoinFilter = (f) => { state.coinFilter = f; saveState(); renderCoinsPage(); };
   window.__setCustomPrice = (slug, btn) => {
@@ -1146,7 +1475,20 @@
     });
     document.getElementById("btnRefreshLive").addEventListener("click", refreshLiveRates);
 
-    switchTab(state.tab);
+    function applyHashRoute() {
+      const h = (location.hash || "").replace(/^#/, "");
+      if (h === "fork/prl") {
+        openForkPage(true);
+      } else if (h.startsWith("coin/")) {
+        const tk = decodeURIComponent(h.slice(5));
+        if (DATA.coins[tk]) { openCoinDetail(tk, true); return; }
+        switchTab("coins", true);
+      } else {
+        switchTab(state.tab, true);
+      }
+    }
+    window.addEventListener("hashchange", applyHashRoute);
+    applyHashRoute();
   }
 
   document.addEventListener("DOMContentLoaded", init);
