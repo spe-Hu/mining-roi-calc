@@ -138,8 +138,9 @@
   function evaluateDevice(dev, isGpu, scenarioOverride) {
     const sc = scenarioOverride || state.scenario;
     const tier = getTier();
-    const overheadW = isGpu ? state.gpuOverheadW : state.cpuOverheadW;
-    const platformCost = isGpu ? state.gpuPlatformCost : state.cpuPlatformCost;
+    const isAppleSoc = !isGpu && dev.vendor === "Apple";
+    const overheadW = isGpu ? state.gpuOverheadW : (isAppleSoc ? 0 : state.cpuOverheadW);
+    const platformCost = isGpu ? state.gpuPlatformCost : (isAppleSoc ? 0 : state.cpuPlatformCost);
     const priceInfo = getDevicePrice(dev);
     const totalCapex = priceInfo.price + platformCost;
     const atRisk = totalCapex * (1 - state.residualPct / 100);
@@ -298,6 +299,7 @@
     if (state.tab === "overview") renderOverview();
     else if (state.tab === "gpu") renderDevicePage(true);
     else if (state.tab === "cpu") renderDevicePage(false);
+    else if (state.tab === "apple") renderApplePage();
     else if (state.tab === "coins") renderCoinsPage();
   }
 
@@ -415,7 +417,7 @@
           <p style="margin:0 0 6px;"><b class="red">1. 中国居民阶梯电价杀伤力极强：</b>一台 300W 显卡24小时运行，每月耗电约 <b>216 度</b>。若家庭日常已用 ${state.baseKwh} 度，挖矿用电几乎全部落在第二档（¥${tier.t2}/度）甚至第三档（¥${tier.t3}/度），远高于一档价。</p>
           <p style="margin:0 0 6px;"><b class="amber">2. “回本神卡”高度依赖 PRL：</b>CMP 50HX/90HX、RTX 2080 Ti、RTX 3070/3080 看似回本只要 100~300 天，但它们全在 PIP-3 白名单外。一旦硬分叉落地，切到 QTC/CFX/XEL 后收益骤降；且老币一年来算力已流失 84%~92%，回流踩踏会导致大部分老卡瞬间变“电费负资产”。</p>
           <p style="margin:0 0 6px;"><b class="blue">3. 白名单新卡也不等于稳赚：</b>RTX 5090 D（国内新卡 ¥3.9 万/二手 ¥2.9 万）、RTX 5080（¥1.5 万/¥1.2 万）虽在白名单内，但受 2026 年显存涨价影响硬件成本极高，静态回本普遍在 <b>3~10 年</b>，远远跑不过显卡贬值与币价波动。</p>
-          <p style="margin:0;"><b class="green">4. CPU（XMR）反而是最稳锚点，但绝对收益极低：</b>门罗币 XMR 市值 $${(xmrCoin.market_cap_usd/1e9).toFixed(1)}B、全年全网算力 <b>${xmrCoin.net_growth_x}x</b> 几乎不变，是全场最稳的 PoW 币种；但单颗家用 Ryzen 9 日净利仅几毛到几元人民币，<b>只有顺带利用闲置算力或极低电费的二手 EPYC 才有意义</b>。</p>
+          <p style="margin:0;"><b class="green">4. CPU（XMR）反而是最稳锚点，但绝对收益极低：</b>门罗币 XMR 市值 $${(xmrCoin.market_cap_usd/1e9).toFixed(1)}B、全年全网算力 <b>${xmrCoin.net_growth_x}x</b> 几乎不变，是全场最稳的 PoW 币种；但单颗家用 Ryzen 9 日净利仅几毛到几元。<b>Apple M 系列（含 2026-11 新上的 M6）</b>能效全球顶尖（200+ H/s/W），但整机太贵、静态回本普遍 35~100+ 年 → <a href="javascript:void(0)" onclick="window.__switchTab('apple')" style="color:var(--accent);font-weight:700;">查看  M系列/M6 专项对比</a>。</p>
         </div>
       </div>
 
@@ -565,6 +567,7 @@
         if (filter === "ryzen") return n.includes("RYZEN");
         if (filter === "epyc") return n.includes("EPYC");
         if (filter === "intel") return r.dev.vendor === "Intel";
+        if (filter === "apple") return r.dev.vendor === "Apple";
       }
       return true;
     });
@@ -601,6 +604,7 @@
           ["all", `全部 (${DATA.cpus.length})`],
           ["cn", "国内实调研价"],
           ["profit", "仅正收益"],
+          ["apple", " Apple M"],
           ["ryzen", "Ryzen"],
           ["epyc", "EPYC"],
           ["intel", "Intel"],
@@ -616,7 +620,7 @@
     document.getElementById(pageId).innerHTML = `
       ${!isGpu ? `<div class="alert alert-info">
         <div class="alert-title">💡 CPU 挖矿成本提示</div>
-        <div>CPU 无法像显卡那样单插即用，已自动计入平台功耗 <b>+${state.cpuOverheadW}W</b> 与主板/内存/散热分摊 <b>¥${state.cpuPlatformCost}</b>（可在右上角「参数」随时改 0 只看裸 U）。</div>
+        <div>PC CPU 已自动计入平台功耗 <b>+${state.cpuOverheadW}W</b> 与主板/内存/散热分摊 <b>¥${state.cpuPlatformCost}</b>（可在右上角「参数」随时改 0）；<b>Apple M 系列</b>按 SoC 整机口径计，不再叠加额外平台功耗与成本。</div>
       </div>` : ""}
       <div class="filter-bar">
         <div class="search-row">
@@ -681,7 +685,7 @@
       ? d.prl_fork === "whitelist"
         ? `<span class="badge badge-green">PRL白名单</span>`
         : `<span class="badge badge-red">PRL排除</span>`
-      : `<span class="badge badge-blue">${d.cores || '?'}核/${d.threads || '?'}线程</span>`;
+      : `<span class="badge badge-blue">${d.cores || '?'}核/${d.threads || '?'}线程</span>${d.data_tag ? ` <span class="badge badge-purple">${d.data_tag}</span>` : d.vendor==='Apple' ? ' <span class="badge badge-mute">整机口径</span>' : ''}`;
     const priceSrcBadge = r.priceInfo.isCustom
       ? `<span class="badge badge-purple">自定义价</span>`
       : d.p_src === "cn"
@@ -770,6 +774,155 @@
         </div>
       </div>
     </div>`;
+  }
+
+  // ---------------- Apple M 系列 / M6 专项页面 ----------------
+  function renderApplePage() {
+    const appleAll = DATA.cpus.filter((c) => c.vendor === "Apple").map((c) => evaluateDevice(c, false));
+    appleAll.sort((a, b) => {
+      const ha = a.dev.coins.find((x) => x.t === "XMR")?.h || 0;
+      const hb = b.dev.coins.find((x) => x.t === "XMR")?.h || 0;
+      return hb - ha;
+    });
+
+    const refSlugs = ["ryzen-5-3600", "ryzen-9-5950x", "ryzen-9-9950x", "epyc-7k62", "epyc-7742"];
+    const refPc = refSlugs.map((s) => DATA.cpus.find((c) => c.slug === s)).filter(Boolean).map((c) => evaluateDevice(c, false));
+
+    const m6_12 = appleAll.find((r) => r.dev.slug === "apple-m6-12c");
+    const m6_10 = appleAll.find((r) => r.dev.slug === "apple-m6-10c");
+    const m4_base = appleAll.find((r) => r.dev.slug === "apple-m4");
+    const m3_ultra = appleAll.find((r) => r.dev.slug === "apple-m3-ultra");
+
+    // 能效榜（H/s/W）：Apple vs PC 整机功耗
+    const effCompare = [...appleAll.filter((r) => ["apple-m6-10c", "apple-m6-12c", "apple-m4", "apple-m5", "apple-m4-pro", "apple-m2-ultra", "apple-m3-ultra"].includes(r.dev.slug)), ...refPc]
+      .map((r) => {
+        const xmr = r.coins.find((x) => x.t === "XMR") || r.best;
+        const hpw = xmr.totalW > 0 ? xmr.h / xmr.totalW : 0;
+        return { r, xmr, hpw };
+      })
+      .sort((a, b) => b.hpw - a.hpw);
+    const maxHpw = Math.max(...effCompare.map((x) => x.hpw), 1);
+
+    const fmtYears = (days) => {
+      if (!isFinite(days) || days <= 0) return "亏损不回本";
+      const yr = days / 365;
+      return yr >= 100 ? `${Math.round(yr)}年` : `${yr.toFixed(1)}年`;
+    };
+
+    const rowHtml = (r, isRef = false) => {
+      const xmr = r.coins.find((x) => x.t === "XMR") || r.best;
+      const hpw = xmr.totalW > 0 ? xmr.h / xmr.totalW : 0;
+      const tag = r.dev.data_tag
+        ? `<span class="badge ${r.dev.data_tag==='理论推算'?'badge-amber':'badge-purple'}">${r.dev.data_tag}</span>`
+        : isRef ? `<span class="badge badge-blue">x86参照</span>` : `<span class="badge badge-mute">Kryptex实测</span>`;
+      return `<tr ${isRef ? 'style="background:rgba(59,130,246,0.06);"' : ''}>
+        <td><b>${r.dev.name}</b><div style="margin-top:2px;">${tag}</div></td>
+        <td class="num">${(xmr.h / 1000).toFixed(2)} KH/s</td>
+        <td class="num">${xmr.totalW}W</td>
+        <td class="num ${hpw >= 170 ? 'green' : hpw >= 130 ? 'blue' : 'dim'}"><b>${hpw.toFixed(0)}</b></td>
+        <td class="num">${fmtCny(r.totalCapex)}</td>
+        <td class="num ${xmr.netDay >= 0 ? 'green' : 'red'}">${fmtCny(xmr.netDay, true)}</td>
+        <td class="num ${isFinite(r.paybackDays) && r.paybackDays/365 < 5 ? 'amber' : 'red'}">${fmtYears(r.paybackDays)}</td>
+        <td class="num dim">${fmtYears(r.paybackGrossDays)}</td>
+      </tr>`;
+    };
+
+    const tier = getTier();
+    document.getElementById("page-apple").innerHTML = `
+      <div class="alert alert-info">
+        <div class="alert-title"> Apple M6 在挖矿体系中的真实位置</div>
+        <div>
+          <b>2026年11月6日上市的 Apple M6（台积电 2nm N2）</b>仅推出了基础版（<b>无 M6 Pro / Max / Ultra</b>），搭载于 24\" iMac（10核/12核，国行 <b>¥12,499 起</b>）和 14\" MacBook Pro（12核 CPU/12核 GPU，国行 <b>¥15,999 起</b>），统一内存带宽 170~200 GB/s。<br/>
+          <b>核心结论：能效断档第一，但绝对算力极低，静态回本 35~100+ 年。</b>Apple 芯片买来<b>绝不可能靠挖矿回本</b>，仅适合本来就开着干活/跑本地 AI 时顺带挂 XMR 补贴一点零花钱。
+        </div>
+        <div class="alert-tags">
+          <span class="badge badge-green">M6 能效 ~200 H/s/W（全球顶尖）</span>
+          <span class="badge badge-amber">算力 ≈ 二手 R5 3600 (¥320) 的 75%</span>
+          <span class="badge badge-red">M6 回本 ${m6_12 ? fmtYears(m6_12.paybackDays) : '--'}（含电费）</span>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:12px;">
+        <div class="kpi">
+          <div class="kpi-label">M6 12核 (${m6_12 ? m6_12.priceInfo.kind + fmtCny(m6_12.totalCapex) : 'MBP'})</div>
+          <div class="kpi-val num blue" style="font-size:17px;">${m6_12 ? fmtCny(m6_12.best.netDay, true) + '/天' : '--'}</div>
+          <div class="kpi-sub">推算 6.0 KH/s · 回本 ${m6_12 ? fmtYears(m6_12.paybackDays) : '--'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">M6 10核 (${m6_10 ? m6_10.priceInfo.kind + fmtCny(m6_10.totalCapex) : 'iMac'})</div>
+          <div class="kpi-val num blue" style="font-size:17px;">${m6_10 ? fmtCny(m6_10.best.netDay, true) + '/天' : '--'}</div>
+          <div class="kpi-sub">推算 5.15 KH/s · 回本 ${m6_10 ? fmtYears(m6_10.paybackDays) : '--'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">苹果家族最快回本</div>
+          <div class="kpi-val num green" style="font-size:17px;">${m4_base ? fmtYears(m4_base.paybackDays) : '--'}</div>
+          <div class="kpi-sub">Mac mini M4（${state.priceMode==='new'?'¥4,499':'二手¥3,600'}）</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">M3 Ultra (Mac Studio)</div>
+          <div class="kpi-val num ${m3_ultra && m3_ultra.best.netDay >= 0 ? 'amber' : 'red'}" style="font-size:17px;">${m3_ultra ? fmtCny(m3_ultra.best.netDay, true) + '/天' : '--'}</div>
+          <div class="kpi-sub">12.7 KH/s · 不敌 ¥650 EPYC 7K62</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>每瓦能效硬碰硬（XMR RandomX · H/s ÷ W）</span><small>Apple 唯一赢麻的维度</small></div>
+        ${effCompare.map(({ r, xmr, hpw }) => {
+          const isApple = r.dev.vendor === "Apple";
+          const pct = Math.max(4, (hpw / maxHpw) * 100);
+          return `<div class="bar-row">
+            <div class="bar-head">
+              <span class="bar-name">${isApple ? ' ' : ''}${r.dev.name} <span class="mute" style="font-size:10.5px;">(${(xmr.h/1000).toFixed(1)} KH/s · ${xmr.totalW}W)</span></span>
+              <span class="num"><b>${hpw.toFixed(0)}</b> H/s/W</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${pct}%;background:${r.dev.slug.startsWith('apple-m6') ? 'var(--green)' : isApple ? 'var(--purple)' : 'var(--accent)'};"></div>
+            </div>
+          </div>`;
+        }).join("")}
+        <div class="mute" style="font-size:11px;margin-top:6px;">
+          公平口径说明：Apple M 系列为 SoC 整机一体化，不再叠加 PC 额外平台功耗（+${state.cpuOverheadW}W）与平台成本（+¥${state.cpuPlatformCost}）；x86 参照组按你的当前参数计入平台开销。
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Apple M1~M6 全系 vs x86 参照（XMR 收益与回本）</span><small>${state.priceMode==='used'?'二手价':'全新价'} · ${state.elecEnabled?tier.name:'不计电费'}</small></div>
+        <div class="scen-table-wrap">
+          <table class="scen-table" style="min-width:650px;">
+            <thead>
+              <tr><th>芯片 / 设备</th><th>XMR算力</th><th>功耗</th><th>H/s/W</th><th>参考成本</th><th>日净利</th><th>含电回本</th><th>免费电回本</th></tr>
+            </thead>
+            <tbody>
+              ${refPc.map((r) => rowHtml(r, true)).join("")}
+              ${appleAll.map((r) => rowHtml(r, false)).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="mute" style="font-size:11px;margin-top:8px;line-height:1.55;">
+          数据说明：M1~M4 及 M5 基础版为 Kryptex 官方实测；<b>M5 Max</b> 为 XMRig 社区实测区间均值（7.9~8.5 KH/s）；<b>M6 10核/12核</b> 目前尚无大规模 XMRig 实测上报，按 M4(4.13) → M5(4.79, +16%) 与 2nm N2 架构外推为 4.8~5.5 / 5.5~6.5 KH/s（区间中值）。
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>那 Apple M6 能不能用 GPU 挖 PRL (PearlHash)？</span><small>社区有 Metal 矿工，但同样高危</small></div>
+        <div style="font-size:12.5px;color:var(--text-dim);line-height:1.7;">
+          <p style="margin:0 0 6px;"><b>1. 技术上能跑，但不是主流：</b>开源社区已开发了基于 <b>Metal / MLX</b> 的专用工具（<code>pearl-apple-miner</code>），可调用 Apple Silicon GPU 核心与 CPU SME 跑 <code>int8</code> 矩阵乘法。</p>
+          <p style="margin:0 0 6px;"><b>2. 绝对算力仍被独显碾压：</b>根据开源仓库实测，80 核 GPU 的 <b>M3 Ultra 满载约 16 TOPS</b>；而 M6 仅为基础版 10~12 核 GPU，远低于一张几百元二手 CMP 50HX / RTX 2070 Super（约 80~90 TH/s 矿池算力口径）。</p>
+          <p style="margin:0;"><b class="red">3. PRL PIP-3 硬分叉同样把 Apple 排除在外：</b>草案 V4 证书白名单目前<b>仅限 NVIDIA Hopper / Blackwell</b> 架构，Apple Silicon 与 AMD/Intel、RTX 40/30/20 一样面临无法继续挖 PRL 的风险。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>结论：什么时候才值得让 Mac 参与挖矿？</span></div>
+        <div style="font-size:12.5px;color:var(--text-dim);line-height:1.7;">
+          <ul style="margin:0;padding-left:18px;">
+            <li><b>专门买 M6 / Mac mini 挖矿：绝对不推荐。</b>回本周期 35~100 年，远远慢于设备折旧与币价波动。</li>
+            <li><b>本来就是 7×24 开机的家庭服务器/办公 Mac：</b>因 M4/M5/M6 功耗仅 22~30W 且几乎静音，若家里未打满三档电价（或有光伏/办公免费电），空闲时跑 XMRrig 挂 <b>XMR</b>（最稳锚点）每月能补贴约 ¥10~¥25 电费——但要注意长期满载对笔记本电池与散热的损耗。</li>
+            <li><b>真正发挥 M6 价值的方向：</b>2nm 高能效 + 170~200 GB/s 统一内存 + 双 16 核神经网络引擎，更适合<b>本地跑 7B~32B AI 大模型、音视频处理与全天候低功耗开发服务</b>，其生产力价值远高于挖矿收益两个数量级。</li>
+          </ul>
+        </div>
+      </div>
+    `;
   }
 
   // ---------------- 币种波动与风险页面 ----------------

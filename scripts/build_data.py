@@ -99,6 +99,23 @@ CN_CPU_PRICES = {
     "i9-14900k": (2850, 2250, "2026-12全新$360~$430折算与二手估算"),
     "i9-13900k": (None, 1850, "已停产，闲鱼二手估算"),
     "i9-12900k": (None, 1250, "已停产，闲鱼二手估算"),
+    # Apple Silicon 整机参考价（国行起售价估算）
+    "apple-m1": (None, 2800, "已停产，Mac mini/Air M1 二手估算"),
+    "apple-m1-pro": (None, 6500, "二手 14\" MBP M1 Pro 估算"),
+    "apple-m1-max": (None, 9500, "二手 MBP/Studio M1 Max 估算"),
+    "apple-m1-ultra": (None, 16500, "二手 Mac Studio M1 Ultra 估算"),
+    "apple-m2": (None, 3600, "二手 Mac mini/Air M2 估算"),
+    "apple-m2-pro": (None, 7800, "二手 Mac mini/MBP M2 Pro 估算"),
+    "apple-m2-max": (None, 11800, "二手 Studio/MBP M2 Max 估算"),
+    "apple-m2-ultra": (None, 21000, "二手 Mac Studio M2 Ultra 估算"),
+    "apple-m3": (6999, 5200, "iMac/Air M3 整机参考"),
+    "apple-m3-pro": (12999, 9800, "14\" MBP M3 Pro 整机参考"),
+    "apple-m3-max": (24999, 18500, "MBP M3 Max 整机参考"),
+    "apple-m3-ultra": (32999, 25500, "Mac Studio M3 Ultra 整机参考"),
+    "apple-m4": (4499, 3600, "Mac mini M4 起售整机参考"),
+    "apple-m4-pro": (10999, 8800, "Mac mini M4 Pro 起售整机参考"),
+    "apple-m4-max": (24999, 20000, "MBP/Studio M4 Max 整机参考"),
+    "apple-m5": (10999, 9200, "2025/2026 M5 基础版整机估算"),
 }
 
 # 判断 PRL PIP-3 (FP8 V4) 草案白名单状态
@@ -412,6 +429,86 @@ def build_device_list(raw_list, is_gpu):
 
 gpus_out = build_device_list(gpus_raw, True)
 cpus_out = build_device_list(cpus_raw, False)
+
+# 基于 Kryptex 实时 RandomX 单 H/s 收益系数，补充 M5 Max（社区实测）与 M6（2nm 外推估算）
+m5_ref = next((c for c in cpus_out if c["slug"] == "apple-m5"), None)
+if m5_ref and m5_ref["coins"]:
+    rx_unit = {}
+    for ce in m5_ref["coins"]:
+        if ce["h"] > 0:
+            rx_unit[ce["t"]] = (ce["a"], ce["rev"] / ce["h"], ce["h"] / 4785.7)
+    extra_apple = [
+        {
+            "slug": "apple-m5-max",
+            "name": "M5 Max (社区实测)",
+            "vendor": "Apple",
+            "rel": "2026-03",
+            "k_usd": 3599,
+            "p_new": 28999,
+            "p_used": 23500,
+            "p_src": "cn",
+            "p_note": "XMRig 社区实测 7.9~8.5 KH/s（取 8.2 KH/s），整机估算 85W；仅作对比参考",
+            "cores": "18",
+            "threads": "18",
+            "l3": "UMA",
+            "socket": "SoC",
+            "h_xmr": 8200.0,
+            "p_w": 85,
+            "data_tag": "社区实测",
+        },
+        {
+            "slug": "apple-m6-10c",
+            "name": "M6 10核 (iMac·推算)",
+            "vendor": "Apple",
+            "rel": "2026-11",
+            "k_usd": 1499,
+            "p_new": 12499,
+            "p_used": 10800,
+            "p_src": "cn",
+            "p_note": "2026-11-06 国行 24\" iMac 起售 ¥12,499；尚无大规模 XMRig 实测，按 M4→M5(+16%)与 2nm 10核推算 4.8~5.5 KH/s（取 5.15 KH/s）",
+            "cores": "10",
+            "threads": "10",
+            "l3": "UMA 170GB/s",
+            "socket": "SoC (N2)",
+            "h_xmr": 5150.0,
+            "p_w": 25,
+            "data_tag": "理论推算",
+        },
+        {
+            "slug": "apple-m6-12c",
+            "name": "M6 12核 (MBP·推算)",
+            "vendor": "Apple",
+            "rel": "2026-11",
+            "k_usd": 1999,
+            "p_new": 15999,
+            "p_used": 13800,
+            "p_src": "cn",
+            "p_note": "2026-11-06 国行 14\" MacBook Pro 起售 ¥15,999（12核 CPU/12核 GPU/16G+1T）；按 2nm 2超大+4性能+6能效核推算 5.5~6.5 KH/s（取 6.0 KH/s）",
+            "cores": "12",
+            "threads": "12",
+            "l3": "UMA 170-200GB/s",
+            "socket": "SoC (N2)",
+            "h_xmr": 6000.0,
+            "p_w": 30,
+            "data_tag": "理论推算",
+        },
+    ]
+    for ea in extra_apple:
+        coins_ea = []
+        for t, (algo, unit_rev, h_ratio) in rx_unit.items():
+            # XEL (Xelishashv3) 对 M6 没有直接系数，保守按同比例估算
+            h_val = round(ea["h_xmr"] * h_ratio, 1)
+            coins_ea.append({
+                "t": t,
+                "a": algo,
+                "h": h_val,
+                "p": ea["p_w"],
+                "rev": round(h_val * unit_rev, 4),
+            })
+        coins_ea.sort(key=lambda x: -x["rev"])
+        ea_clean = {k: v for k, v in ea.items() if k not in ("h_xmr", "p_w")}
+        ea_clean["coins"] = coins_ea
+        cpus_out.append(ea_clean)
 
 # 默认按当前最高日收益降序排列
 gpus_out.sort(key=lambda x: -(x["coins"][0]["rev"] if x["coins"] else 0))
