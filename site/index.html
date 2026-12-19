@@ -61,6 +61,7 @@
         <option value="200">GPU月净：≥¥200</option>
         <option value="300">GPU月净：≥¥300</option>
       </select>
+      <button class="chip chip-price" id="btnOpenPriceManager" title="集中搜索和修改全部 305 款 GPU/CPU 的统一买入价">✎ 改价</button>
       <button class="chip" id="btnExcludeFork" title="开启后全站仅保留 PRL PIP-3 草案白名单内的 27 款 Hopper/Blackwell 显卡">排除分叉失效卡</button>
     </div>
   </div>
@@ -80,7 +81,7 @@
       <div>
         数据来源：<a href="https://pool.kryptex.com/device/gpu" target="_blank" rel="noopener" style="color:var(--accent);">Kryptex Pool GPU</a> /
         <a href="https://pool.kryptex.com/device/cpu" target="_blank" rel="noopener" style="color:var(--accent);">CPU API</a>；
-        主流型号全新/闲鱼二手价基于 2026 年 12 月公开市场调研估算，其余型号按 Kryptex 美元参考价换算，点击任意卡片可自定义修改。<br/>
+        主流型号全新/二手价基于 2026 年 12 月公开市场调研与实价校准，其余型号按 Kryptex 美元参考价换算；<b>点击全站任意价格或顶部「✎ 改价」可一次修改、全站统一联动</b>。<br/>
         <b>风险提示：</b>静态回本假设币价与难度不变，未计硬件故障、折旧与流动性滑点，不构成投资建议。
       </div>
     </footer>
@@ -168,8 +169,31 @@
             <div class="field-hint">仅保留 Hopper / Blackwell</div>
           </div>
         </div>
-        <button class="btn btn-primary" id="btnSaveSettings" style="width:100%;justify-content:center;padding:11px;font-size:14px;">保存并重新计算全部 290 款硬件</button>
+        <button class="btn" id="btnSettingsToPriceMgr" type="button" style="width:100%;justify-content:center;margin-bottom:8px;border-color:rgba(139,92,246,0.45);color:#c4b5fd;">✎ 集中修改全部 305 款设备价格 →</button>
+        <button class="btn btn-primary" id="btnSaveSettings" style="width:100%;justify-content:center;padding:11px;font-size:14px;">保存并重新计算全部 305 款硬件</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 单设备统一改价弹窗 -->
+  <div class="modal-backdrop" id="priceEditModal" role="dialog" aria-modal="true" aria-labelledby="priceEditTitle">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 id="priceEditTitle">✎ 修改设备统一价格</h3>
+        <button class="btn btn-sm" id="btnClosePriceEdit">关闭</button>
+      </div>
+      <div class="modal-body" id="priceEditBody"></div>
+    </div>
+  </div>
+
+  <!-- 全部 305 款设备价格管理面板 -->
+  <div class="modal-backdrop" id="priceManagerModal" role="dialog" aria-modal="true" aria-labelledby="priceMgrTitle">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-head">
+        <h3 id="priceMgrTitle">✎ 设备统一改价（全站联动）</h3>
+        <button class="btn btn-sm" id="btnClosePriceMgr">关闭</button>
+      </div>
+      <div class="modal-body" id="priceMgrBody"></div>
     </div>
   </div>
 

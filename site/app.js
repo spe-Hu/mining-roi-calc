@@ -166,7 +166,7 @@
 
   function getDevicePrice(dev) {
     if (state.customPrices[dev.slug] != null && state.customPrices[dev.slug] > 0) {
-      return { price: Number(state.customPrices[dev.slug]), kind: "自定义", isCustom: true };
+      return { price: Number(state.customPrices[dev.slug]), kind: "自定", isCustom: true };
     }
     if (state.priceMode === "new") {
       if (dev.p_new != null) return { price: dev.p_new, kind: "全新", isCustom: false };
@@ -176,6 +176,51 @@
       if (dev.p_new != null) return { price: dev.p_new, kind: "全新", isCustom: false };
     }
     return { price: 0, kind: "暂无", isCustom: false };
+  }
+
+  function findDeviceBySlug(slug) {
+    const g = DATA.gpus.find((x) => x.slug === slug);
+    if (g) return { dev: g, isGpu: true };
+    const c = DATA.cpus.find((x) => x.slug === slug);
+    if (c) return { dev: c, isGpu: false };
+    return null;
+  }
+
+  function countCustomPrices() {
+    return Object.keys(state.customPrices || {}).filter((k) => Number(state.customPrices[k]) > 0).length;
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    let el = document.getElementById("globalToast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "globalToast";
+      el.className = "toast-msg";
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.style.display = "none"; }, 2000);
+  }
+
+  // 全站统一可点击价格胶囊：改一次，所有页面联动使用同一个价格
+  function fmtPriceBtn(r, opts = {}) {
+    const { showPlatform = false, labelPrefix = "", compact = false } = opts;
+    const isCustom = r.priceInfo.isCustom;
+    const devPrice = r.priceInfo.price;
+    const hasPlat = r.platformCost > 0;
+    const mainVal = (hasPlat && !showPlatform) ? fmtCny(r.totalCapex) : fmtCny(devPrice);
+    const cls = `price-pill ${isCustom ? "is-custom" : ""}`;
+    const tip = isCustom
+      ? `已自定义统一价 ${fmtCny(devPrice)}（覆盖全新/二手模式），点此修改`
+      : `当前${r.priceInfo.kind}价 ${fmtCny(devPrice)}，点此改价并全站同步`;
+    const prefix = isCustom ? (compact ? "★" : "★ ") : labelPrefix;
+    const subPlat = hasPlat
+      ? `<span class="price-sub-plat num">+平台${fmtCny(r.platformCost)}=${fmtCny(r.totalCapex)}</span>`
+      : "";
+    return `<button type="button" class="${cls}" title="${tip}" onclick="event.stopPropagation();window.__openPriceEditor('${r.dev.slug}')">${prefix}${mainVal}<span class="edit-ico">✎</span></button>${showPlatform ? subPlat : ""}`;
   }
 
   // 计算单个币种在指定情景下的日收益(CNY)
@@ -274,10 +319,16 @@
     const sign = showSign ? (v > 0 ? "+" : v < 0 ? "-" : "") : v < 0 ? "-" : "";
     const abs = Math.abs(v);
     if (abs >= 1e8) return `${sign}¥${(abs / 1e8).toFixed(2)}亿`;
-    if (abs >= 10000) return `${sign}¥${(abs / 10000).toFixed(1)}万`;
+    if (abs >= 100000) return `${sign}¥${(abs / 10000).toFixed(1).replace(/\.0$/, "")}万`;
+    if (abs >= 10000) return `${sign}¥${(abs / 10000).toFixed(2).replace(/\.?0+$/, "")}万`;
     if (abs >= 100) return `${sign}¥${abs.toFixed(0)}`;
     if (abs >= 10) return `${sign}¥${abs.toFixed(1)}`;
     return `${sign}¥${abs.toFixed(2)}`;
+  }
+
+  function fmtExactCny(v) {
+    if (v == null || !isFinite(v)) return "--";
+    return `¥${Math.round(v).toLocaleString("zh-CN")}`;
   }
 
   function fmtDays(d) {
@@ -363,6 +414,12 @@
     if (btnEx) {
       btnEx.classList.toggle("active", !!state.excludeForkInvalid);
       btnEx.textContent = state.excludeForkInvalid ? "✓ 已排除分叉失效卡" : "排除分叉失效卡";
+    }
+    const btnPm = document.getElementById("btnOpenPriceManager");
+    if (btnPm) {
+      const cnt = countCustomPrices();
+      btnPm.classList.toggle("has-custom", cnt > 0);
+      btnPm.textContent = cnt > 0 ? `✎ 改价 (${cnt})` : "✎ 改价";
     }
 
     const tag = document.getElementById("elecBadge");
@@ -500,7 +557,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <div style="min-width:0;">
                 <b style="font-size:13px;">#${i + 1} ${r.dev.name.replace("GeForce ", "")}</b> ${wl}${srcTag}
-                <div class="mute num" style="font-size:10.5px;margin-top:1px;">成本 ${fmtCny(r.totalCapex)} · <span class="blue">${fmtHash(r.best.h)}</span> · ${r.best.t}</div>
+                <div class="mute num" style="font-size:10.5px;margin-top:2px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;"><span>成本</span> ${fmtPriceBtn(r, { compact: true })}${r.platformCost > 0 ? `<span class="mute">(含平台${fmtCny(r.platformCost)}共${fmtCny(r.totalCapex)})</span>` : ''} <span>· <span class="blue">${fmtHash(r.best.h)}</span> · ${r.best.t}</span></div>
                 <div class="mute num" style="font-size:10px;margin-top:1px;">月总收 <b style="color:var(--text);">${fmtCny(r.grossMonth)}</b> − 电费 ${state.elecEnabled ? fmtCny(r.elecMonth) : '免'} = <b class="${cls}">${fmtCny(r.netMonth, true)}</b></div>
               </div>
               <div style="text-align:right;flex-shrink:0;">
@@ -580,6 +637,11 @@
     const xmrCoin = DATA.coins.XMR;
     const cfxCoin = DATA.coins.CFX;
     const qtcCoin = DATA.coins.QTC;
+    const d5090d = gpusNowAll.find((x) => x.dev.slug === "nvidia-geforce-rtx-5090d");
+    const d5080 = gpusNowAll.find((x) => x.dev.slug === "nvidia-geforce-rtx-5080");
+    const d5070ti = gpusNowAll.find((x) => x.dev.slug === "nvidia-geforce-rtx-5070-ti");
+    const d5070 = gpusNowAll.find((x) => x.dev.slug === "nvidia-geforce-rtx-5070");
+    const fmtBrief = (x, label) => x ? `${label}（${x.priceInfo.kind} ${fmtCny(x.priceInfo.price)}，回本 ${fmtDays(x.paybackDays)}）` : label;
 
     const el = document.getElementById("page-overview");
     const ovTab = state.overviewTab || "summary";
@@ -590,7 +652,7 @@
       return `<div class="bar-row">
         <div class="bar-head">
           <span class="bar-name">${r.dev.name.replace("GeForce ", "")} <span class="mute" style="font-size:10px;">${fmtHash(r.best.h)}</span> <span class="badge ${r.dev.prl_fork==='whitelist'?'badge-green':'badge-red'}" style="padding:1px 5px;font-size:9.5px;">${r.dev.prl_fork==='whitelist'?'WL':'排除'}</span></span>
-          <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
+          <span class="num" style="display:flex;align-items:center;gap:4px;flex-shrink:0;">${fmtPriceBtn(r, { compact: true })}<b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays).replace(/ \(.*\)/, '')}</span>
         </div>
         <div class="bar-track" title="总收益 ${fmtCny(r.best.revCny)} / 净利 ${fmtCny(r.best.netDay)}">
           <div class="bar-fill" style="width:${nPct}%;background:var(--green);"></div>
@@ -605,7 +667,7 @@
       return `<div class="bar-row">
         <div class="bar-head">
           <span class="bar-name">${r.dev.name} <span class="mute" style="font-size:10px;">${fmtHash(r.best.h)}</span></span>
-          <span class="num"><b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays)}</span>
+          <span class="num" style="display:flex;align-items:center;gap:4px;flex-shrink:0;">${fmtPriceBtn(r, { compact: true })}<b class="green">${fmtCny(r.best.netDay)}/天</b> · ${fmtDays(r.paybackDays).replace(/ \(.*\)/, '')}</span>
         </div>
         <div class="bar-track">
           <div class="bar-fill" style="width:${nPct}%;background:var(--accent);"></div>
@@ -675,7 +737,7 @@
         <div style="font-size:12.5px;color:var(--text-dim);line-height:1.7;">
           <p style="margin:0 0 6px;"><b class="red">1. 中国居民阶梯电价杀伤力极强：</b>一台 300W 显卡24小时运行，每月耗电约 <b>216 度</b>。若家庭日常已用 ${state.baseKwh} 度，挖矿用电几乎全部落在第二档（¥${tier.t2}/度）甚至第三档（¥${tier.t3}/度），远高于一档价。</p>
           <p style="margin:0 0 6px;"><b class="amber">2. “回本神卡”高度依赖 PRL：</b>CMP 50HX/90HX、RTX 2080 Ti、RTX 3070/3080 看似回本只要 100~300 天，但它们全在 PIP-3 白名单外。一旦硬分叉落地，切到 QTC/CFX/XEL 后收益骤降；且老币一年来算力已流失 84%~92%，回流踩踏会导致大部分老卡瞬间变“电费负资产”。</p>
-          <p style="margin:0 0 6px;"><b class="blue">3. 白名单新卡也不等于稳赚：</b>RTX 5090 D（国内新卡 ¥3.9 万/二手 ¥2.9 万）、RTX 5080（¥1.5 万/¥1.2 万）虽在白名单内，但受 2026 年显存涨价影响硬件成本极高，静态回本普遍在 <b>3~10 年</b>，远远跑不过显卡贬值与币价波动。</p>
+          <p style="margin:0 0 6px;"><b class="blue">3. 白名单新卡也不等于稳赚：</b>按当前生效价计算，${fmtBrief(d5090d, 'RTX 5090 D')}、${fmtBrief(d5080, 'RTX 5080')}、${fmtBrief(d5070ti, 'RTX 5070 Ti')}、${fmtBrief(d5070, 'RTX 5070')}——虽在白名单内，但受 2026 年显存涨价影响硬件成本高企，静态回本仍远慢于显卡折旧与币价波动。（点顶部「<b>✎ 改价</b>」可按你的渠道价一次改完、全站联动。）</p>
           <p style="margin:0;"><b class="green">4. CPU（XMR）反而是最稳锚点，但绝对收益极低：</b>门罗币 XMR 市值 $${(xmrCoin.market_cap_usd/1e9).toFixed(1)}B、全年全网算力 <b>${xmrCoin.net_growth_x}x</b> 几乎不变，是全场最稳的 PoW 币种；但单颗家用 Ryzen 9 日净利仅几毛到几元。<b>Apple M 系列（含 2026-11 新上的 M6）</b>能效全球顶尖（200+ H/s/W），但整机太贵、静态回本普遍 28~100+ 年 → <a href="javascript:void(0)" onclick="window.__switchTab('apple')" style="color:var(--accent);font-weight:700;">查看 ${APPLE_SVG} M系列/M6 专项对比</a>。</p>
         </div>
       </div>
@@ -751,7 +813,7 @@
                     <div>${wl ? '<span class="badge badge-green">白名单内</span>' : '<span class="badge badge-red">将排除</span>'} <span class="mute" style="font-size:10px;">${g.arch.split("-")[0]}</span></div>
                   </td>
                   <td class="num blue" style="font-weight:600;">${fmtHash(c.best.h)}<div style="font-size:9.5px;color:var(--text-mute)">${c.best.t}</div></td>
-                  <td class="num">${fmtCny(c.totalCapex)}</td>
+                  <td class="num">${fmtPriceBtn(c, { showPlatform: true })}</td>
                   ${cell(c)}
                   ${cell(f0)}
                   ${cell(f50)}
@@ -1006,8 +1068,8 @@
         </div>
         <div class="dev-metrics">
           <div class="dm-item">
-            <div class="dm-label">${r.priceInfo.kind}总成本</div>
-            <div class="dm-val num">${fmtCny(r.totalCapex)}</div>
+            <div class="dm-label">${r.priceInfo.isCustom ? '★ 自定统一价' : r.priceInfo.kind + '价'}${r.platformCost > 0 ? '/总成本' : ''}</div>
+            <div class="dm-val num">${fmtPriceBtn(r, { showPlatform: true })}</div>
           </div>
           <div class="dm-item">
             <div class="dm-label">月总收入(毛)</div>
@@ -1027,11 +1089,12 @@
       </div>
       <div class="dev-detail">
         <div class="price-editor">
-          <span>自定义买入价 (¥):</span>
-          <input type="number" min="0" step="50" value="${state.customPrices[d.slug] ?? r.priceInfo.price}" data-pinput="${d.slug}" />
-          <button class="btn btn-sm btn-primary" onclick="window.__setCustomPrice('${d.slug}', this)">应用</button>
+          <span>自定义统一价 (¥):</span>
+          <input type="number" min="1" step="50" value="${state.customPrices[d.slug] ?? r.priceInfo.price}" data-pinput="${d.slug}" onkeydown="if(event.key==='Enter'){const b=this.parentElement.querySelector('.btn-primary');if(b)b.click();}" />
+          <button class="btn btn-sm btn-primary" onclick="window.__setCustomPrice('${d.slug}', this)">全站应用</button>
+          <button class="btn btn-sm" onclick="window.__openPriceEditor('${d.slug}')">弹窗改</button>
           ${r.priceInfo.isCustom ? `<button class="btn btn-sm" onclick="window.__clearCustomPrice('${d.slug}')">恢复默认</button>` : ""}
-          <span class="mute" style="width:100%;font-size:11px;">参考说明：${d.p_note}（全新 ${d.p_new ? fmtCny(d.p_new) : '无/停产'} / 二手 ${d.p_used ? fmtCny(d.p_used) : '无'}）</span>
+          <span class="mute" style="width:100%;font-size:11px;">一次修改即覆盖全新/二手模式并同步全站所有榜单、表格与推演。参考：${d.p_note}（全新 ${d.p_new ? fmtCny(d.p_new) : '无/停产'} / 二手 ${d.p_used ? fmtCny(d.p_used) : '无'}）</span>
         </div>
         <div class="detail-grid" style="grid-template-columns:repeat(3,1fr);">
           <div class="mini-stat"><span class="mute">月总收入 (毛)</span><b class="num blue">${fmtCny(r.grossMonth)}</b><span class="mute num">日 ${fmtCny(b.revCny)}</span></div>
@@ -1083,6 +1146,13 @@
     const m6_10 = appleAll.find((r) => r.dev.slug === "apple-m6-10c");
     const m4_base = appleAll.find((r) => r.dev.slug === "apple-m4");
     const m3_ultra = appleAll.find((r) => r.dev.slug === "apple-m3-ultra");
+    const r5_3600 = refPc.find((r) => r.dev.slug === "ryzen-5-3600");
+    const epyc_7k62 = refPc.find((r) => r.dev.slug === "epyc-7k62");
+    const cmp50 = DATA.gpus.find((g) => g.slug === "nvidia-cmp-50hx");
+    const cmp50Ev = cmp50 ? evaluateDevice(cmp50, true, "current") : null;
+    const r5Xmr = r5_3600 ? (r5_3600.coins.find((x) => x.t === "XMR")?.h || 0) : 0;
+    const m6Xmr = m6_12 ? (m6_12.coins.find((x) => x.t === "XMR")?.h || 0) : 0;
+    const m6VsR5Pct = (r5Xmr > 0 && m6Xmr > 0) ? Math.round((m6Xmr / r5Xmr) * 100) : null;
 
     // 能效榜（H/s/W） & 绝对算力榜（KH/s）：Apple vs PC 桌面/服务器/移动
     const effCompare = [...appleAll.filter((r) => ["apple-m6-10c", "apple-m6-12c", "apple-m4", "apple-m5", "apple-m4-pro", "apple-m2-ultra", "apple-m3-ultra"].includes(r.dev.slug)), ...refPc]
@@ -1113,7 +1183,7 @@
         <td class="num">${(xmr.h / 1000).toFixed(2)} KH/s</td>
         <td class="num">${xmr.totalW}W</td>
         <td class="num ${hpw >= 170 ? 'green' : hpw >= 130 ? 'blue' : 'dim'}"><b>${hpw.toFixed(0)}</b></td>
-        <td class="num">${fmtCny(r.totalCapex)}</td>
+        <td class="num">${fmtPriceBtn(r, { showPlatform: true })}</td>
         <td class="num ${xmr.netDay >= 0 ? 'green' : 'red'}">${fmtCny(xmr.netDay, true)}</td>
         <td class="num ${isFinite(r.paybackDays) && r.paybackDays/365 < 5 ? 'amber' : 'red'}">${fmtYears(r.paybackDays)}</td>
         <td class="num dim">${fmtYears(r.paybackGrossDays)}</td>
@@ -1126,36 +1196,36 @@
       <div class="alert alert-info">
         <div class="alert-title">${APPLE_SVG} Apple M6 在挖矿体系中的真实位置</div>
         <div>
-          <b>2026年11月6日上市的 Apple M6（台积电 2nm N2）</b>仅推出了基础版（<b>无 M6 Pro / Max / Ultra</b>），搭载于 24\" iMac（10核/12核，国行 <b>¥12,499 起</b>）和 14\" MacBook Pro（12核 CPU/12核 GPU，国行 <b>¥15,999 起</b>），统一内存带宽 170~200 GB/s。<br/>
-          <b>核心结论：能效第一梯队，但绝对算力极低，静态回本 28~100+ 年。</b>Apple 芯片买来<b>绝不可能靠挖矿回本</b>，仅适合本来就开着干活/跑本地 AI 时顺带挂 XMR 补贴一点零花钱。
+          <b>2026年11月6日上市的 Apple M6（台积电 2nm N2）</b>仅推出了基础版（<b>无 M6 Pro / Max / Ultra</b>），搭载于 24\" iMac（首发指导价 ¥12,499 起）和 14\" MacBook Pro（首发指导价 ¥15,999 起），统一内存带宽 170~200 GB/s。<br/>
+          <b>核心结论：能效第一梯队，但绝对算力极低，静态回本普遍 25~100+ 年。</b>Apple 芯片买来<b>绝不可能靠挖矿回本</b>，仅适合本来就开着干活/跑本地 AI 时顺带挂 XMR 补贴一点零花钱。
         </div>
         <div class="alert-tags">
           <span class="badge badge-green">M6 能效 ~200 H/s/W（顶尖梯队）</span>
-          <span class="badge badge-amber">算力 ≈ 二手 R5 3600 (¥320) 的 75%</span>
+          <span class="badge badge-amber">算力 ≈ ${r5_3600 ? r5_3600.priceInfo.kind + ' R5 3600 (' + fmtCny(r5_3600.priceInfo.price) + ') 的 ' + (m6VsR5Pct || 75) + '%' : '入门台式 CPU'}</span>
           <span class="badge badge-red">M6 回本 ${m6_12 ? fmtYears(m6_12.paybackDays) : '--'}（含电费）</span>
         </div>
       </div>
 
       <div class="grid-4" style="margin-bottom:10px;">
         <div class="kpi">
-          <div class="kpi-label">M6 12核 (${m6_12 ? m6_12.priceInfo.kind + fmtCny(m6_12.totalCapex) : 'MBP'})</div>
+          <div class="kpi-label">M6 12核 ${m6_12 ? fmtPriceBtn(m6_12, { compact: true }) : '(MBP)'}</div>
           <div class="kpi-val num blue" style="font-size:17px;">${m6_12 ? fmtCny(m6_12.best.netDay, true) + '/天' : '--'}</div>
           <div class="kpi-sub">推算 6.0 KH/s · 回本 ${m6_12 ? fmtYears(m6_12.paybackDays) : '--'}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">M6 10核 (${m6_10 ? m6_10.priceInfo.kind + fmtCny(m6_10.totalCapex) : 'iMac'})</div>
+          <div class="kpi-label">M6 10核 ${m6_10 ? fmtPriceBtn(m6_10, { compact: true }) : '(iMac)'}</div>
           <div class="kpi-val num blue" style="font-size:17px;">${m6_10 ? fmtCny(m6_10.best.netDay, true) + '/天' : '--'}</div>
           <div class="kpi-sub">推算 5.15 KH/s · 回本 ${m6_10 ? fmtYears(m6_10.paybackDays) : '--'}</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">苹果家族最快回本</div>
           <div class="kpi-val num green" style="font-size:17px;">${m4_base ? fmtYears(m4_base.paybackDays) : '--'}</div>
-          <div class="kpi-sub">Mac mini M4（${state.priceMode==='new'?'¥4,499':'二手¥3,600'}）</div>
+          <div class="kpi-sub">Mac mini M4 ${m4_base ? fmtPriceBtn(m4_base, { compact: true }) : ''}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">M3 Ultra (Mac Studio)</div>
+          <div class="kpi-label">M3 Ultra ${m3_ultra ? fmtPriceBtn(m3_ultra, { compact: true }) : ''}</div>
           <div class="kpi-val num ${m3_ultra && m3_ultra.best.netDay >= 0 ? 'amber' : 'red'}" style="font-size:17px;">${m3_ultra ? fmtCny(m3_ultra.best.netDay, true) + '/天' : '--'}</div>
-          <div class="kpi-sub">12.7 KH/s · 不敌 ¥650 EPYC 7K62</div>
+          <div class="kpi-sub">12.7 KH/s · 不敌 ${epyc_7k62 ? fmtCny(epyc_7k62.priceInfo.price) + ' ' : ''}EPYC 7K62</div>
         </div>
       </div>
 
@@ -1230,7 +1300,7 @@
         <div class="card-title"><span>那 Apple M6 能不能用 GPU 挖 PRL (PearlHash)？</span><small>社区有 Metal 矿工，但同样高危</small></div>
         <div style="font-size:12.5px;color:var(--text-dim);line-height:1.7;">
           <p style="margin:0 0 6px;"><b>1. 技术上能跑，但不是主流：</b>开源社区已开发了基于 <b>Metal / MLX</b> 的专用工具（<code>pearl-apple-miner</code>），可调用 Apple Silicon GPU 核心与 CPU SME 跑 <code>int8</code> 矩阵乘法。</p>
-          <p style="margin:0 0 6px;"><b>2. 绝对算力仍被独显碾压：</b>根据开源仓库实测，80 核 GPU 的 <b>M3 Ultra 满载约 16 TOPS</b>；而 M6 仅为基础版 10~12 核 GPU，远低于一张几百元二手 CMP 50HX / RTX 2070 Super（约 80~90 TH/s 矿池算力口径）。</p>
+          <p style="margin:0 0 6px;"><b>2. 绝对算力仍被独显碾压：</b>根据开源仓库实测，80 核 GPU 的 <b>M3 Ultra 满载约 16 TOPS</b>；而 M6 仅为基础版 10~12 核 GPU，远低于一张 ${cmp50Ev ? fmtCny(cmp50Ev.priceInfo.price) + ' 的 CMP 50HX' : '二手 CMP 50HX'} / RTX 2070 Super（约 80~90 TH/s 矿池算力口径）。</p>
           <p style="margin:0;"><b class="red">3. PRL PIP-3 硬分叉同样把 Apple 排除在外：</b>草案 V4 证书白名单目前<b>仅限 NVIDIA Hopper / Blackwell</b> 架构，Apple Silicon 与 AMD/Intel、RTX 40/30/20 一样面临无法继续挖 PRL 的风险。</p>
         </div>
       </div>
@@ -1265,7 +1335,7 @@
 
     let priceSrc = "";
     if (isCustom) {
-      priceSrc = `用户手动自定义买入价（¥${state.customPrices[dev.slug]}，已覆盖默认参考）`;
+      priceSrc = `用户自定义统一买入价（¥${state.customPrices[dev.slug]}，覆盖全新/二手模式，全站同步）`;
     } else if (dev.p_src === "cn") {
       priceSrc = `2026-12 国内市场/国行调研价（${dev.p_note}）`;
     } else {
@@ -1635,11 +1705,12 @@
               <span class="mute" style="font-size:11px;flex-shrink:0;">无实测/不支持</span>
             </div>`;
           }
+          const evRig = evaluateDevice(x.dev, true);
           return `<div class="mini-stat" style="margin-bottom:6px;${x.disabled ? 'opacity:0.5;' : ''}">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
               <div>
-                <b style="margin:0;">${x.rig.label}</b>
-                <span class="mute" style="font-size:10.5px;">${x.rig.tip}</span>
+                <b style="margin:0;display:inline;">${x.rig.label}</b> ${fmtPriceBtn(evRig, { compact: true })}
+                <span class="mute" style="font-size:10.5px;display:block;margin-top:2px;">${x.rig.tip}</span>
               </div>
               <div style="text-align:right;flex-shrink:0;">
                 <b class="num ${x.disabled ? 'red' : x.netDay>=0 ? 'green' : 'red'}" style="margin:0;font-size:14.5px;">${x.disabled ? '分叉排除' : fmtCny(x.netDay, true) + '/天'}</b>
@@ -1843,8 +1914,8 @@
       <div class="card">
         <div class="card-title"><span>挖 ${c.ticker} 全部支持硬件（${bestDevs.length} 款）</span><small>${state.elecEnabled ? getTier().name : '不计电费'}</small></div>
         <div class="scen-table-wrap">
-          <table class="scen-table" style="min-width:560px;">
-            <thead><tr><th># / 硬件</th><th>算力</th><th>功耗</th><th>月总收</th><th>月净利</th><th>日净利</th><th>静态回本</th></tr></thead>
+          <table class="scen-table" style="min-width:620px;">
+            <thead><tr><th># / 硬件</th><th>算力</th><th>功耗</th><th>成本</th><th>月总收</th><th>月净利</th><th>日净利</th><th>静态回本</th></tr></thead>
             <tbody>
               ${bestDevs.map(({ d, isGpu, ev, ce }, idx) => {
                 const pb = ce.netDay > 0 && ev.totalCapex > 0 ? ev.totalCapex / ce.netDay : Infinity;
@@ -1853,6 +1924,7 @@
                   <td><b>#${idx+1} ${d.name.replace("GeForce ", "")}</b>${myTag} ${isGpu && d.prl_fork==='excluded' ? '<span class="badge badge-red">PRL排除</span>' : ''}</td>
                   <td class="num">${fmtHash(ce.h)}</td>
                   <td class="num">${ce.p}W</td>
+                  <td class="num">${fmtPriceBtn(ev, { showPlatform: true, compact: true })}</td>
                   <td class="num blue">${fmtCny(ce.revCny*30)}</td>
                   <td class="num ${ce.netDay>=0?'green':'red'}">${fmtCny(ce.netDay*30, true)}</td>
                   <td class="num ${ce.netDay>=0?'green':'red'}"><b>${fmtCny(ce.netDay, true)}</b></td>
@@ -1946,25 +2018,34 @@
           "nvidia-geforce-rtx-5080",
           "nvidia-geforce-rtx-5090d",
         ];
+        let p5070Cur = null, p5070Half = null, p5070Price = "";
         const wlCards = wlSlugs.map((s) => DATA.gpus.find((g) => g.slug === s)).filter(Boolean).map((g) => {
           const s100 = evaluateDevice(g, true, "current");
           const s70 = evaluateDevice(g, true, "fork_wl_70");
           const s50 = evaluateDevice(g, true, "fork_wl_50");
           const s30 = evaluateDevice(g, true, "fork_wl_30");
           const is5070 = g.slug === "nvidia-geforce-rtx-5070";
+          if (is5070) {
+            p5070Cur = s100.paybackDays;
+            p5070Half = s50.paybackDays;
+            p5070Price = `${s100.priceInfo.kind} ${fmtCny(s100.priceInfo.price)}`;
+          }
           const fmtCell = (r) => `<td class="num ${r.best.netDay>=0?'green':'red'}"><b>${fmtCny(r.best.netDay,true)}</b><div class="mute" style="font-size:9.5px;">${isFinite(r.paybackDays)?(r.paybackDays/30).toFixed(1)+'月':'--'}</div></td>`;
           return `<tr ${is5070 ? 'style="background:rgba(16,185,129,0.09);"' : ''}>
-            <td><b>${g.name.replace("GeForce ", "")}</b>${is5070 ? ' <span class="badge badge-green">重点</span>' : ''}<div class="mute" style="font-size:9.5px;">${fmtHash(s100.best.h)} · ${fmtCny(s100.totalCapex)}</div></td>
+            <td><b>${g.name.replace("GeForce ", "")}</b>${is5070 ? ' <span class="badge badge-green">重点</span>' : ''}<div class="mute" style="font-size:9.5px;margin-top:2px;display:flex;align-items:center;gap:4px;"><span>${fmtHash(s100.best.h)}</span> ${fmtPriceBtn(s100, { showPlatform: true, compact: true })}</div></td>
             ${fmtCell(s100)}
             ${fmtCell(s70)}
             ${fmtCell(s50)}
             ${fmtCell(s30)}
           </tr>`;
         }).join("");
+        const pbText = (p5070Cur && isFinite(p5070Cur) && p5070Half && isFinite(p5070Half))
+          ? `如 <b>RTX 5070</b>（当前 ${p5070Price}），若全网算力腰斩且币价稳住，回本周期可从 <b>${(p5070Cur/30).toFixed(1)} 个月</b>直接压进 <b>${(p5070Half/30).toFixed(1)} 个月</b>`
+          : `点表格里任意显卡价格即可按你的实际入手价重算回本周期`;
         return `<div class="card" style="border-color:rgba(16,185,129,0.4);">
-          <div class="card-title"><span>🔥 推演：老卡出局且币价不跌，RTX 50 系（含 5070）会暴赚吗？</span><small>${state.priceMode==='used'?'二手价':'全新价'} · ${state.elecEnabled?'含阶梯电费':'不计电费'}</small></div>
+          <div class="card-title"><span>🔥 推演：老卡出局且币价不跌，RTX 50 系（含 5070）会暴赚吗？</span><small>${state.priceMode==='used'?'二手参考':'全新参考'} · ${state.elecEnabled?'含阶梯电费':'不计电费'}</small></div>
           <div style="font-size:12.5px;color:var(--text-dim);line-height:1.65;margin-bottom:9px;">
-            <b>数学上完全成立：</b><code>单卡日产币 = (你的算力 ÷ 全网总算力) × 日固定产出(约95万PRL)</code>。由于电费不变，算力下降后多出来的毛收几乎 <b>100% 转化为纯利润</b>（如 <b>RTX 5070</b>，若全网算力腰斩且币价稳在 $1.58，二手回本周期可从 ~18 个月直接压进 <b>~8 个月</b>）：
+            <b>数学上完全成立：</b><code>单卡日产币 = (你的算力 ÷ 全网总算力) × 日固定产出(约95万PRL)</code>。由于电费不变，算力下降后多出来的毛收几乎 <b>100% 转化为纯利润</b>（${pbText}）：
           </div>
           <div class="scen-table-wrap">
             <table class="scen-table" style="min-width:500px;">
@@ -1973,7 +2054,7 @@
             </table>
           </div>
           <div style="margin-top:10px;padding:10px 12px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.32);border-radius:9px;font-size:12px;line-height:1.65;color:var(--text-dim);">
-            <b class="amber">⚠ 但「4~8 个月暴利回本」极难长期维持——四大现实反制力：</b><br/>
+            <b class="amber">⚠ 但「短期暴利回本」极难长期维持——四大现实反制力：</b><br/>
             <b>1. 云端数据中心巨鲸瞬间填坑：</b>白名单里不仅有 50 系，还有 H100/H200/B100/B200/B300；Vast.ai / RunPod 等平台躺着海量可按小时租赁的云卡，只要盈利覆盖租金，机构脚本会在数小时~数天内租光空闲云卡把全网算力重新推高。<br/>
             <b>2. FP8 切题后算力比例会重排：</b>表内算力为旧 INT7 基准；切换 FP8 后，原生 FP8 Tensor Core + HBM 的 H100/B200 优势可能比现在更大，消费级 5070 的份额未必等比例放大。<br/>
             <b>3. 币价前提脆弱：</b>PRL 每日固定产出约 95 万枚（约 <b>$150 万刚性抛压</b>），近 30 天已跌 -26.8%；机房与租卡大矿工比散户更冷血，通常 100% 即挖即卖。<br/>
@@ -2061,6 +2142,170 @@
     }
   }
 
+  // ---------------- 单设备统一改价弹窗 ----------------
+  let currentEditSlug = null;
+  function openPriceEditor(slug) {
+    const found = findDeviceBySlug(slug);
+    if (!found) return;
+    currentEditSlug = slug;
+    const { dev, isGpu } = found;
+    const ev = evaluateDevice(dev, isGpu);
+    const isCustom = ev.priceInfo.isCustom;
+    const curVal = isCustom ? Number(state.customPrices[slug]) : (ev.priceInfo.price || "");
+    const titleEl = document.getElementById("priceEditTitle");
+    if (titleEl) titleEl.textContent = `✎ 改价：${dev.name}`;
+    const platHint = ev.platformCost > 0
+      ? `<div class="field-hint" style="margin-top:6px;">注意：该 CPU/设备当前还会叠加平台成本 <b class="amber">¥${ev.platformCost}</b>（含平台总成本 = 单价 + ¥${ev.platformCost}；可在「电费/参数」里调为 0）。</div>`
+      : `<div class="field-hint" style="margin-top:6px;">当前平台附加成本为 ¥0，你输入的单价将直接用于<b>全站每一处</b>的成本、百元收益、年化 ROI、回本周期与推演表。</div>`;
+    document.getElementById("priceEditBody").innerHTML = `
+      <div class="pe-summary">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <b style="font-size:13.5px;">${dev.name}</b>
+          <span class="badge ${isGpu ? (dev.prl_fork === 'whitelist' ? 'badge-green' : 'badge-red') : 'badge-blue'}">${isGpu ? (dev.prl_fork === 'whitelist' ? 'PRL白名单' : 'PRL排除') : 'CPU'}</span>
+        </div>
+        <div class="mute num" style="font-size:11.5px;margin-top:5px;">
+          默认参考：全新 <b style="color:var(--text);">${dev.p_new ? fmtExactCny(dev.p_new) : '无/停产'}</b> ｜ 二手 <b style="color:var(--text);">${dev.p_used ? fmtExactCny(dev.p_used) : '无'}</b>
+        </div>
+        <div class="mute" style="font-size:10.5px;margin-top:3px;">来源：${dev.p_note || '--'}</div>
+      </div>
+      <div class="field">
+        <label><span>统一买入价 (¥ 人民币)</span><span class="purple">${isCustom ? '★ 当前为自定义价' : '当前用默认' + ev.priceInfo.kind + '价'}</span></label>
+        <input class="input num" type="number" min="1" step="50" id="peInputVal" value="${curVal}" placeholder="输入你实际的入手价" onkeydown="if(event.key==='Enter')window.__savePriceModal()" />
+        <div class="pe-quick-btns">
+          ${dev.p_new ? `<button type="button" class="btn btn-sm" onclick="document.getElementById('peInputVal').value=${dev.p_new}">填入全新 ${fmtExactCny(dev.p_new)}</button>` : ''}
+          ${dev.p_used ? `<button type="button" class="btn btn-sm" onclick="document.getElementById('peInputVal').value=${dev.p_used}">填入二手 ${fmtExactCny(dev.p_used)}</button>` : ''}
+          ${isCustom ? `<button type="button" class="btn btn-sm" onclick="window.__resetPriceModal()">恢复默认参考</button>` : ''}
+        </div>
+        ${platHint}
+      </div>
+      <div class="field-hint" style="margin-bottom:10px;">
+        ✅ 保存后无论顶部切「二手价」还是「全新价」，该设备在 <b>总览 / 压力测试 / 百元收益榜 / 实调研排行 / GPU·CPU 列表 / M系列 / 币种硬件表 / 5070 推演表</b> 里全部使用你填的同一个价格计算和显示。
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-primary" style="flex:1;justify-content:center;padding:10px;" onclick="window.__savePriceModal()">保存并全站同步</button>
+        <button type="button" class="btn" style="justify-content:center;padding:10px;" onclick="window.__openPriceManagerFromSingle()">管理全部价格</button>
+      </div>
+    `;
+    document.getElementById("priceEditModal").classList.add("open");
+    setTimeout(() => {
+      const inp = document.getElementById("peInputVal");
+      if (inp) { inp.focus(); inp.select(); }
+    }, 60);
+  }
+  function closePriceEditor() {
+    document.getElementById("priceEditModal").classList.remove("open");
+  }
+
+  // ---------------- 全部 305 款设备价格管理面板 ----------------
+  let pmFilter = "all"; // all | custom | gpu | cpu | rtx50 | mine | apple
+  let pmSearch = "";
+  let pmShowIO = false;
+  let pmConfirmResetAll = false;
+
+  function openPriceManager(initialFilter) {
+    if (initialFilter) pmFilter = initialFilter;
+    pmConfirmResetAll = false;
+    document.getElementById("priceManagerModal").classList.add("open");
+    renderPriceManager();
+  }
+  function closePriceManager() {
+    document.getElementById("priceManagerModal").classList.remove("open");
+    pmShowIO = false;
+    pmConfirmResetAll = false;
+  }
+
+  function renderPriceManager() {
+    const customCnt = countCustomPrices();
+    const allDevs = [
+      ...DATA.gpus.map((dev) => ({ dev, isGpu: true })),
+      ...DATA.cpus.map((dev) => ({ dev, isGpu: false })),
+    ];
+    const q = pmSearch.trim().toLowerCase();
+    const list = allDevs.filter(({ dev, isGpu }) => {
+      if (pmFilter === "custom" && !(state.customPrices[dev.slug] > 0)) return false;
+      if (pmFilter === "gpu" && !isGpu) return false;
+      if (pmFilter === "cpu" && isGpu) return false;
+      if (pmFilter === "mine" && !(isGpu && MY_RIG_SLUGS.has(dev.slug))) return false;
+      if (pmFilter === "apple" && !(dev.vendor === "Apple")) return false;
+      if (pmFilter === "rtx50") {
+        const n = (dev.name || "").toUpperCase();
+        if (!(isGpu && (n.includes("5090") || n.includes("5080") || n.includes("5070") || n.includes("5060") || n.includes("5050")))) return false;
+      }
+      if (q) {
+        return dev.name.toLowerCase().includes(q) || dev.slug.toLowerCase().includes(q) || (dev.vendor || "").toLowerCase().includes(q);
+      }
+      return true;
+    });
+
+    const filters = [
+      ["all", `全部(${allDevs.length})`],
+      ["custom", `已改(${customCnt})`],
+      ["rtx50", "RTX 50"],
+      ["mine", "我的设备"],
+      ["gpu", `GPU(${DATA.gpus.length})`],
+      ["cpu", `CPU(${DATA.cpus.length})`],
+      ["apple", "Apple M"],
+    ];
+
+    const rowsHtml = list.length ? list.map(({ dev, isGpu }) => {
+      const ev = evaluateDevice(dev, isGpu);
+      const isCustom = ev.priceInfo.isCustom;
+      const val = isCustom ? Number(state.customPrices[dev.slug]) : (ev.priceInfo.price || "");
+      return `<div class="pm-row ${isCustom ? 'is-custom' : ''}" data-pmrow="${dev.slug}">
+        <div class="pm-info">
+          <div class="pm-name">${isCustom ? '<span class="purple">★</span> ' : ''}${dev.name.replace("GeForce ", "")}</div>
+          <div class="pm-ref num">${isGpu ? 'GPU' : 'CPU'} · 新 ${dev.p_new ? fmtExactCny(dev.p_new) : '--'} / 二手 ${dev.p_used ? fmtExactCny(dev.p_used) : '--'}${ev.platformCost > 0 ? ` · +平台${fmtExactCny(ev.platformCost)}` : ''}</div>
+        </div>
+        <div class="pm-ctrl">
+          <input class="pm-input num" type="number" min="1" step="50" value="${val}" data-pminput="${dev.slug}" onkeydown="if(event.key==='Enter')window.__pmApply('${dev.slug}')" />
+          <button type="button" class="btn btn-sm btn-primary" onclick="window.__pmApply('${dev.slug}')">存</button>
+          ${isCustom ? `<button type="button" class="btn btn-sm" title="恢复默认" onclick="window.__pmReset('${dev.slug}')">↺</button>` : ''}
+        </div>
+      </div>`;
+    }).join("") : `<div class="dim" style="text-align:center;padding:24px;font-size:12px;">没有匹配的设备，换个关键词或筛选试试。</div>`;
+
+    const ioHtml = pmShowIO ? `
+      <div style="margin-top:8px;padding:8px;background:var(--bg-elev);border:1px solid var(--border);border-radius:9px;">
+        <div style="font-size:11px;color:var(--text-dim);">复制下方 JSON 保存备份，或在另一台手机粘贴后点「导入覆盖」：</div>
+        <textarea class="pm-io-area" id="pmIoText">${JSON.stringify(state.customPrices, null, 2)}</textarea>
+        <div style="display:flex;gap:6px;margin-top:6px;">
+          <button type="button" class="btn btn-sm btn-primary" onclick="window.__pmImportJson()">导入并覆盖</button>
+          <button type="button" class="btn btn-sm" onclick="window.__pmCopyJson()">复制 JSON</button>
+          <button type="button" class="btn btn-sm" onclick="window.__pmToggleIO()">收起</button>
+        </div>
+      </div>` : "";
+
+    const body = document.getElementById("priceMgrBody");
+    const hadFocus = document.activeElement && document.activeElement.id === "pmSearchInput";
+    const selPos = hadFocus ? document.activeElement.selectionStart : null;
+    body.innerHTML = `
+      <div class="pm-toolbar">
+        <div class="search-row" style="margin-bottom:6px;">
+          <input class="input" id="pmSearchInput" placeholder="搜索全部 305 款：5070 / 5070 Ti / 3080 Ti / M6 / 7945HX..." value="${pmSearch.replace(/"/g, '&quot;')}" />
+          <button type="button" class="btn btn-sm" style="white-space:nowrap;flex-shrink:0;" onclick="window.__pmToggleIO()">导入/导出</button>
+        </div>
+        <div class="chip-row">
+          ${filters.map(([k, lbl]) => `<button type="button" class="chip ${pmFilter === k ? 'active' : ''}" onclick="window.__pmSetFilter('${k}')">${lbl}</button>`).join("")}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;font-size:11px;">
+          <span class="mute">匹配 <b>${list.length}</b> 款 · 已自定 <b class="purple">${customCnt}</b> 款（改一次全站统一联动）</span>
+          ${customCnt > 0 ? `<button type="button" class="btn btn-sm ${pmConfirmResetAll ? 'btn-amber' : ''}" onclick="window.__pmResetAll()">${pmConfirmResetAll ? '再点确认清空' : '清空自定价'}</button>` : ''}
+        </div>
+        ${ioHtml}
+      </div>
+      <div class="pm-list">${rowsHtml}</div>
+    `;
+    const sEl = document.getElementById("pmSearchInput");
+    sEl.addEventListener("input", (e) => {
+      pmSearch = e.target.value;
+      renderPriceManager();
+    });
+    if (hadFocus && sEl) {
+      sEl.focus();
+      if (selPos != null) sEl.setSelectionRange(selPos, selPos);
+    }
+  }
+
   // 暴露少量全局回调供内联按钮调用
   window.__switchTab = switchTab;
   window.__setOverviewTab = (t) => { state.overviewTab = t; saveState(); renderOverview(); };
@@ -2072,19 +2317,101 @@
   window.__openForkPage = () => openForkPage();
   window.__setScenario = (sc) => { state.scenario = sc; saveState(); renderActiveTab(); };
   window.__setCoinFilter = (f) => { state.coinFilter = f; saveState(); renderCoinsPage(); };
+  window.__openPriceEditor = openPriceEditor;
+  window.__openPriceManager = openPriceManager;
+  window.__openPriceManagerFromSingle = () => { closePriceEditor(); openPriceManager(); };
+  window.__savePriceModal = () => {
+    if (!currentEditSlug) return;
+    const inp = document.getElementById("peInputVal");
+    const v = Number(inp ? inp.value : 0);
+    if (!(v > 0)) { showToast("请输入大于 0 的有效金额"); return; }
+    state.customPrices[currentEditSlug] = Math.round(v * 100) / 100;
+    const found = findDeviceBySlug(currentEditSlug);
+    saveState();
+    closePriceEditor();
+    renderActiveTab();
+    showToast(`已全站同步：${found ? found.dev.name.replace("GeForce ", "") : currentEditSlug} = ${fmtCny(state.customPrices[currentEditSlug])}`);
+  };
+  window.__resetPriceModal = () => {
+    if (!currentEditSlug) return;
+    delete state.customPrices[currentEditSlug];
+    saveState();
+    closePriceEditor();
+    renderActiveTab();
+    showToast("已恢复默认参考价并全站同步");
+  };
+  window.__pmSetFilter = (f) => { pmFilter = f; pmConfirmResetAll = false; renderPriceManager(); };
+  window.__pmToggleIO = () => { pmShowIO = !pmShowIO; renderPriceManager(); };
+  window.__pmApply = (slug) => {
+    const inp = document.querySelector(`[data-pminput="${slug}"]`);
+    const v = Number(inp ? inp.value : 0);
+    if (!(v > 0)) { showToast("请输入大于 0 的金额"); return; }
+    state.customPrices[slug] = Math.round(v * 100) / 100;
+    const found = findDeviceBySlug(slug);
+    saveState();
+    renderActiveTab();
+    renderPriceManager();
+    showToast(`已同步 ${found ? found.dev.name.replace("GeForce ", "") : slug} = ${fmtCny(state.customPrices[slug])}`);
+  };
+  window.__pmReset = (slug) => {
+    delete state.customPrices[slug];
+    saveState();
+    renderActiveTab();
+    renderPriceManager();
+    showToast("已恢复该设备默认价");
+  };
+  window.__pmResetAll = () => {
+    if (!pmConfirmResetAll) { pmConfirmResetAll = true; renderPriceManager(); return; }
+    state.customPrices = {};
+    pmConfirmResetAll = false;
+    saveState();
+    renderActiveTab();
+    renderPriceManager();
+    showToast("已清空全部自定义价格");
+  };
+  window.__pmCopyJson = () => {
+    const ta = document.getElementById("pmIoText");
+    if (!ta) return;
+    ta.select();
+    try { navigator.clipboard.writeText(ta.value); showToast("已复制改价 JSON"); }
+    catch { document.execCommand("copy"); showToast("已复制改价 JSON"); }
+  };
+  window.__pmImportJson = () => {
+    const ta = document.getElementById("pmIoText");
+    if (!ta) return;
+    try {
+      const obj = JSON.parse(ta.value || "{}");
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("格式无效");
+      const clean = {};
+      Object.entries(obj).forEach(([k, v]) => {
+        const n = Number(v);
+        if (n > 0 && isFinite(n) && findDeviceBySlug(k)) clean[k] = Math.round(n * 100) / 100;
+      });
+      state.customPrices = clean;
+      saveState();
+      renderActiveTab();
+      renderPriceManager();
+      showToast(`已导入 ${Object.keys(clean).length} 款设备价格`);
+    } catch {
+      showToast("JSON 格式有误，请检查后重试");
+    }
+  };
   window.__setCustomPrice = (slug, btn) => {
     const inp = btn.parentElement.querySelector(`[data-pinput="${slug}"]`);
     const v = Number(inp.value);
     if (v > 0) {
-      state.customPrices[slug] = v;
+      state.customPrices[slug] = Math.round(v * 100) / 100;
+      const found = findDeviceBySlug(slug);
       saveState();
       renderActiveTab();
+      showToast(`已全站同步：${found ? found.dev.name.replace("GeForce ", "") : slug} = ${fmtCny(state.customPrices[slug])}`);
     }
   };
   window.__clearCustomPrice = (slug) => {
     delete state.customPrices[slug];
     saveState();
     renderActiveTab();
+    showToast("已恢复默认参考价并全站同步");
   };
 
   function init() {
@@ -2134,6 +2461,16 @@
       state.gpuLimit = 500;
       saveState();
       renderActiveTab();
+    });
+    document.getElementById("btnOpenPriceManager").addEventListener("click", () => openPriceManager());
+    document.getElementById("btnSettingsToPriceMgr").addEventListener("click", () => { closeSettings(); openPriceManager(); });
+    document.getElementById("btnClosePriceEdit").addEventListener("click", closePriceEditor);
+    document.getElementById("priceEditModal").addEventListener("click", (e) => {
+      if (e.target.id === "priceEditModal") closePriceEditor();
+    });
+    document.getElementById("btnClosePriceMgr").addEventListener("click", closePriceManager);
+    document.getElementById("priceManagerModal").addEventListener("click", (e) => {
+      if (e.target.id === "priceManagerModal") closePriceManager();
     });
     // 弹窗
     document.getElementById("btnOpenSettings").addEventListener("click", openSettings);
