@@ -901,3 +901,17 @@ html, body {
   font-weight: 700;
   margin-bottom: 4px;
 }
+
+.code-block {
+  background: #070a0f;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  color: #a5d6ff;
+  overflow-x: auto;
+  white-space: pre;
+  margin: 7px 0;
+}
