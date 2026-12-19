@@ -636,6 +636,19 @@
           <button class="btn btn-sm btn-primary" onclick="window.__switchTab('coins')">查看全部 16 个币种历史曲线 →</button>
         </div>
       </div>
+
+      <div class="card">
+        <div class="card-title"><span>全站数据来源总表（透明可追溯）</span><small>点击任意硬件卡片可看单卡出处</small></div>
+        <div style="font-size:11.5px;color:var(--text-dim);line-height:1.7;">
+          <div>• <b>163 款 GPU 算力/功耗：</b><a href="https://pool.kryptex.com/device/gpu" target="_blank" rel="noopener" style="color:var(--accent);">Kryptex Pool GPU API</a>（2026-12-19 快照）</div>
+          <div>• <b>127 颗桌面/服务器/M1-M5 CPU：</b><a href="https://pool.kryptex.com/device/cpu" target="_blank" rel="noopener" style="color:var(--accent);">Kryptex Pool CPU API</a></div>
+          <div>• <b>12 颗移动/AI APU + M5 Max：</b><a href="https://xmrig.com/benchmark" target="_blank" rel="noopener" style="color:var(--accent);">XMRig 官方基准库</a> 实测区间中值</div>
+          <div>• <b>Apple M6 (10/12 核)：</b>尚无大规模 XMRig 实测，基于 M4→M5(+16%) 与 2nm N2 外推（显式标「理论推算」）</div>
+          <div>• <b>国内价格标签「国内实调研」：</b>42 款主流 GPU + 54 颗主流/移动/Apple CPU 来自 2026-12 国内电商、闲鱼及国行官网公开区间；其余标「换算估算」= Kryptex 美元参考价 × 6.706</div>
+          <div>• <b>单/双/多通道及调试参数：</b><a href="https://xmrig.com/docs/miner/randomx-optimization-guide" target="_blank" rel="noopener" style="color:var(--accent);">XMRig 官方优化文档</a>（Kryptex 原库无单双通道字段）</div>
+          <div>• <b>币种历史与 PRL 硬分叉：</b>Kryptex <code>price/chart</code> &amp; <code>net/stats</code> + CoinGecko/CoinGlass/Binance/HeroMiners/PIP-3 &amp; PR #528</div>
+        </div>
+      </div>
     `;
     bindInteractiveCharts(document.getElementById("page-coin-detail"));
   }
@@ -893,7 +906,6 @@
           const tg = getCpuTuningGuide(d);
           return `<div class="mini-stat" style="margin-bottom:10px;border-color:rgba(59,130,246,0.35);background:rgba(59,130,246,0.06);line-height:1.65;font-size:11.5px;">
             <span class="blue" style="font-weight:700;display:block;margin-bottom:4px;">⚙ 该 CPU 内存通道实测影响 & 超频/调试方案</span>
-            <style>.tune-inline b{display:inline!important;font-size:inherit!important;margin:0!important;}</style>
             <div class="tune-inline"><b>• 内存通道（${tg.ramTitle}）：</b>${tg.ramDrop}</div>
             <div class="tune-inline"><b>• 线程与三缓：</b>${tg.thrHint}</div>
             <div class="tune-inline"><b>• 内存频率/时序：</b>${tg.memTune}</div>
@@ -907,6 +919,7 @@
             <tbody>${cRows}</tbody>
           </table>
         </div>
+        ${getDataSourcesHtml(d, isGpu)}
       </div>
     </div>`;
   }
@@ -1081,7 +1094,48 @@
     bindInteractiveCharts(document.getElementById("page-coin-detail"));
   }
 
-  // 根据 CPU 架构、L3 缓存与平台动态生成内存通道实测影响与 XMRig 调优建议
+  // 生成每张 GPU / CPU 卡片的完整数据来源与可信度说明
+  function getDataSourcesHtml(dev, isGpu) {
+    const isCustom = state.customPrices[dev.slug] != null && state.customPrices[dev.slug] > 0;
+    let hashSrc = "";
+    if (isGpu) {
+      hashSrc = `<a href="https://pool.kryptex.com/device/gpu" target="_blank" rel="noopener" style="color:var(--accent);">Kryptex Pool GPU API</a>（快照 ${DATA.meta.updated_at}）`;
+    } else if (dev.data_tag === "XMRig实测" || dev.data_tag === "社区实测") {
+      hashSrc = `<a href="https://xmrig.com/benchmark" target="_blank" rel="noopener" style="color:var(--accent);">XMRig 官方基准库</a>（社区提交实测区间中值，功耗按整机估算）`;
+    } else if (dev.data_tag === "理论推算") {
+      hashSrc = `理论外推（尚无大规模 XMRig 实测，基于 M4→M5(+16%) 与 2nm N2 核心数推算）`;
+    } else {
+      hashSrc = `<a href="https://pool.kryptex.com/device/cpu" target="_blank" rel="noopener" style="color:var(--accent);">Kryptex Pool CPU API</a>（快照 ${DATA.meta.updated_at}）`;
+    }
+
+    let priceSrc = "";
+    if (isCustom) {
+      priceSrc = `用户手动自定义买入价（¥${state.customPrices[dev.slug]}，已覆盖默认参考）`;
+    } else if (dev.p_src === "cn") {
+      priceSrc = `2026-12 国内市场/国行调研价（${dev.p_note}）`;
+    } else {
+      priceSrc = `换算估算：Kryptex 参考美元价 $${dev.k_usd || 0} × 汇率 ${getUsdCny().toFixed(3)}（${dev.p_note}）`;
+    }
+
+    const rateSrc = state.liveTime
+      ? `在线实时刷新 (${state.liveTime} · USD/CNY ${getUsdCny().toFixed(3)})`
+      : `Kryptex /api/v1/rates 快照（${DATA.meta.updated_at} · USD/CNY ${DATA.meta.usd_cny}）`;
+
+    const extraNote = (dev.slug === "ryzen-9-7945hx" || dev.slug === "ryzen-9-9955hx")
+      ? `<div class="amber" style="margin-top:4px;">⚠ 样本说明：7945HX 与 9955HX 均为 16C/32T + 64MB L3（RandomX 受三缓与内存带宽封顶）。7945HX 已上市 3 年且大量用于 MoDT 调优主板（峰值可达 23.4 KH/s）；9955HX 早期提交多为默认 SODIMM 内存与笔记本功耗墙（13~19.5 KH/s），同台紧时序对比两者实际非常接近。</div>`
+      : "";
+
+    return `<div class="mini-stat" style="margin-top:10px;background:rgba(15,23,42,0.7);border-color:var(--border-strong);font-size:11px;line-height:1.6;">
+      <span class="mute" style="font-weight:700;display:block;margin-bottom:3px;">📌 该设备数据来源与可信度</span>
+      <div class="tune-inline"><b>• 算力与功耗：</b>${hashSrc}</div>
+      <div class="tune-inline"><b>• 硬件价格：</b>${priceSrc}</div>
+      <div class="tune-inline"><b>• 币价与汇率：</b>${rateSrc}</div>
+      ${isGpu ? `<div class="tune-inline"><b>• 分叉白名单：</b>Pearl PIP-3 草案 / PR #528 / Issue #465（2026-12-19 核实）</div>` : ""}
+      ${extraNote}
+    </div>`;
+  }
+
+  // 生成每张 GPU / CPU 卡片的完整数据来源与可信度说明 结束
   function getCpuTuningGuide(dev) {
     const n = (dev.name || "").toUpperCase();
     const sock = (dev.socket || "").toUpperCase();
@@ -1160,7 +1214,7 @@
     };
   }
 
-  // 根据 CPU 架构、L3 缓存与平台动态生成内存通道实测影响与 XMRig 调优建议 结束
+  // ---------------- 币种波动与风险页面（列表） ----------------
   function renderCoinsPage() {
     const RESEARCH = window.COIN_RESEARCH || {};
     const coins = Object.values(DATA.coins).filter((c) => {

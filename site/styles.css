@@ -453,6 +453,7 @@ html, body {
   font-size: 11.5px;
 }
 .mini-stat b { display: block; font-size: 13px; margin-top: 2px; }
+.tune-inline b { display: inline !important; font-size: inherit !important; margin: 0 !important; }
 
 .price-editor {
   display: flex;
