@@ -63,7 +63,11 @@
     cnRankType: "gpu", // gpu | cpu
     coinDetailTab: "chart", // chart | fundamental | algo | hardware
     appleTab: "chart", // chart | table | prl
-    forkTab: "qa", // qa | matrix | rtx50
+    forkTab: "qa", // qa | matrix | rtx50 | cloudcap
+    cloudTier: "median", // floor | median
+    cloudPad: 10, // 0 | 10 | 20 (%)
+    cloudAnchorId: "vast_5080",
+    cloudCustomUsdH: "",
     elecEnabled: true,
     presetId: "shanghai",
     customTier: { t1: 0.55, t2: 0.60, t3: 0.85, lim1: 240, lim2: 400 },
@@ -1960,7 +1964,8 @@
       <div class="subtabs" role="tablist">
         <button class="subtab-btn ${fkTab==='qa'?'active':''}" onclick="window.__setForkTab('qa')">强解释 QA</button>
         <button class="subtab-btn ${fkTab==='matrix'?'active':''}" onclick="window.__setForkTab('matrix')">硬件与假设</button>
-        <button class="subtab-btn ${fkTab==='rtx50'?'active':''}" onclick="window.__setForkTab('rtx50')">5070 红利推演</button>
+        <button class="subtab-btn ${fkTab==='rtx50'?'active':''}" onclick="window.__setForkTab('rtx50')">5070推演</button>
+        <button class="subtab-btn ${fkTab==='cloudcap'?'active':''}" onclick="window.__setForkTab('cloudcap')">租卡天花板</button>
       </div>
 
       ${fkTab === "qa" ? fg.qas.map((item) => `<div class="qa-card">
@@ -2062,9 +2067,226 @@
           </div>
           <div class="analogy-box" style="margin-top:9px;">
             <b>结论：</b>这更像是<b>「分叉刚落地那几天到几周」的阶段性红利窗口</b>。本来就要买 5070/5070 Ti 打游戏或跑 AI 可以当彩蛋吃；专门借钱/批量扫货赌暴利，风险远大于预期。
+            <div style="margin-top:8px;">
+              <button class="btn btn-sm btn-primary" onclick="window.__setForkTab('cloudcap')">📊 查看云端租卡套利天花板计算器 →</button>
+            </div>
           </div>
         </div>`;
       })() : ""}
+
+      ${fkTab === "cloudcap" ? renderCloudCapTab() : ""}
+    `;
+  }
+
+  // ---------------- 云端租卡套利天花板计算器 ----------------
+  const CLOUD_RENTALS = [
+    { id: "vast_5090", label: "RTX 5090", platform: "Vast.ai", gpuName: "GeForce RTX 5090", floorUsdH: 0.27, medianUsdH: 0.62, note: "P2P算力市场地板 $0.27~0.39 / 中位 $0.62" },
+    { id: "vast_5080", label: "RTX 5080", platform: "Vast.ai", gpuName: "GeForce RTX 5080", floorUsdH: 0.17, medianUsdH: 0.21, note: "P2P算力市场地板 $0.17 / 中位 $0.21" },
+    { id: "vast_5070ti", label: "RTX 5070 Ti", platform: "Vast.ai", gpuName: "GeForce RTX 5070 Ti", floorUsdH: 0.14, medianUsdH: 0.20, note: "P2P算力市场地板 $0.14 / 中位 $0.20" },
+    { id: "vast_5070", label: "RTX 5070", platform: "Vast.ai", gpuName: "GeForce RTX 5070", floorUsdH: 0.11, medianUsdH: 0.18, note: "P2P算力市场地板 $0.11 / 中位 $0.15~0.26" },
+    { id: "autodl_5090", label: "RTX 5090", platform: "AutoDL国内", gpuName: "GeForce RTX 5090", floorCnyH: 2.78, medianCnyH: 2.78, note: "国内标准公开价 ¥2.78/h（平台限制纯挖矿）" },
+    { id: "runpod_5090", label: "RTX 5090", platform: "RunPod社区", gpuName: "GeForce RTX 5090", floorUsdH: 0.69, medianUsdH: 0.69, note: "RunPod Community 社区云 $0.69/h" },
+    { id: "pro6000_srv", label: "PRO 6000 Server", platform: "RunPod/Vast", gpuName: "GeForce RTX PRO 6000 Server", floorUsdH: 0.89, medianUsdH: 1.49, note: "RunPod社区 $0.89 / Vast中位 $1.43~1.59" },
+    { id: "h100_80g", label: "H100 80G HBM3", platform: "Vast.ai", gpuName: "H100 80Gb HBM3", floorUsdH: 1.47, medianUsdH: 2.53, note: "Vast.ai 地板 $1.47 / 中位 $2.53" },
+    { id: "h200", label: "H200", platform: "Vast.ai", gpuName: "H200", floorUsdH: 3.29, medianUsdH: 4.15, note: "Vast.ai 地板 $3.29 / 中位 $4.15" },
+    { id: "b200", label: "B200", platform: "Vast.ai", gpuName: "B200", floorUsdH: 3.65, medianUsdH: 7.81, note: "Vast.ai 地板 $3.65 / 中位 $7.81" },
+  ];
+
+  function renderCloudCapTab() {
+    const fx = getUsdCny();
+    const prlMult = state.liveRatesMultiplier["PRL"] || 1;
+    const prlPrice = (DATA.coins.PRL?.price_usd || 1.5842) * prlMult;
+    const padPct = Number(state.cloudPad) || 0;
+    const padMult = 1 + padPct / 100;
+    const tierMode = state.cloudTier === "floor" ? "floor" : "median";
+
+    const g5070 = DATA.gpus.find((g) => g.slug === "nvidia-geforce-rtx-5070");
+    const ev5070 = g5070 ? evaluateDevice(g5070, true, "current") : null;
+    const prl5070 = g5070 ? g5070.coins.find((x) => x.t === "PRL") : null;
+    const th5070 = prl5070 ? prl5070.h / 1e12 : 139.71;
+    const baseRev5070Usd = prl5070 ? prl5070.rev * prlMult : 1.94;
+    const baseU = th5070 > 0 ? baseRev5070Usd / th5070 : 0.01389;
+    const elecDay5070 = (state.elecEnabled && ev5070) ? (ev5070.coins.find((x) => x.t === "PRL")?.elecDay || 0) : 0;
+    const capex5070 = ev5070 ? ev5070.totalCapex : 7000;
+    const totalW5070 = (prl5070?.p || 160) + state.gpuOverheadW;
+
+    const evalRental = (item, useTier, customUsdH) => {
+      const g = DATA.gpus.find((x) => x.name === item.gpuName);
+      const c = g ? g.coins.find((x) => x.t === "PRL") : null;
+      if (!g || !c || !c.h) return null;
+      const th = c.h / 1e12;
+      const revUsd = c.rev * prlMult;
+      const rawUsdH = customUsdH > 0
+        ? customUsdH
+        : (useTier === "floor"
+          ? (item.floorUsdH != null ? item.floorUsdH : item.floorCnyH / fx)
+          : (item.medianUsdH != null ? item.medianUsdH : item.medianCnyH / fx));
+      const dayUsd = rawUsdH * 24;
+      const dayCny = dayUsd * fx;
+      const cThRaw = dayUsd / th;
+      const cThEff = cThRaw * padMult; // 含安全垫后的边际触发线 $/TH/d
+      const eqNetPct = (baseU / cThEff) * 100; // 算力跌剩多少触发租卡回本
+      const eqCoinPrice = prlPrice * (cThEff / baseU); // 算力不变(100%)时需币价涨至多少
+      const cap5070Usd = cThEff * th5070;
+      const cap5070Cny = cap5070Usd * fx;
+      const net5070Day = cap5070Cny - elecDay5070;
+      const net5070Month = net5070Day * 30;
+      const pb5070Months = (net5070Day > 0 && capex5070 > 0) ? (capex5070 / net5070Day) / 30 : Infinity;
+      return {
+        ...item, th, revUsd, rawUsdH, dayUsd, dayCny, cThRaw, cThEff,
+        eqNetPct, eqCoinPrice, cap5070Usd, cap5070Cny, net5070Day, net5070Month, pb5070Months,
+      };
+    };
+
+    const customUsdHVal = Number(state.cloudCustomUsdH) > 0 ? Number(state.cloudCustomUsdH) : 0;
+    const rows = CLOUD_RENTALS.map((it) => evalRental(it, tierMode, 0)).filter(Boolean);
+    const minCth = Math.min(...rows.map((r) => r.cThEff));
+    const anchorItem = CLOUD_RENTALS.find((it) => it.id === state.cloudAnchorId) || CLOUD_RENTALS[1];
+    const anchor = evalRental(anchorItem, tierMode, customUsdHVal);
+
+    // 三道「收益天花板」墙（跟随安全垫与当前 5070 价格/电费实时重算）
+    const w1 = evalRental(CLOUD_RENTALS[0], "floor", 0); // Vast 5090 地板 $0.27/h
+    const w2 = evalRental(CLOUD_RENTALS[1], "median", 0); // Vast 5080 中位 $0.21/h
+    const w2b = evalRental(CLOUD_RENTALS[4], "median", 0); // AutoDL 5090 ¥2.78/h
+    const w3 = evalRental(CLOUD_RENTALS[0], "median", 0); // Vast 5090 中位 $0.62/h
+    const maxBarCny = Math.max(w3 ? w3.cap5070Cny : 40, anchor ? anchor.cap5070Cny : 30, baseRev5070Usd * fx, 1);
+
+    const fmtPbM = (m) => isFinite(m) ? `${m.toFixed(1)}月` : "--";
+    const renderWallBar = (lbl, cnyVal, color, sub) => {
+      const pct = Math.max(4, Math.min(100, (cnyVal / maxBarCny) * 100));
+      return `<div class="bar-row">
+        <div class="bar-head">
+          <span class="bar-name"><b>${lbl}</b> <span class="mute" style="font-size:10px;">${sub}</span></span>
+          <span class="num"><b>¥${cnyVal.toFixed(2)}</b>/天</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color};"></div></div>
+      </div>`;
+    };
+
+    const optsHtml = CLOUD_RENTALS.map((it) =>
+      `<option value="${it.id}" ${anchorItem.id === it.id ? "selected" : ""}>${it.label} (${it.platform})</option>`
+    ).join("");
+
+    return `
+      <div class="alert alert-info">
+        <div class="alert-title">☁️ 云端租卡边际租金线 = 自有显卡收益天花板（封顶不保底）</div>
+        <div style="font-size:12.5px;line-height:1.65;">
+          在 PRL 币价固定 <b>$${prlPrice.toFixed(2)}</b> 下（当前每 TH/s 日毛收 <b>$${baseU.toFixed(4)}</b>），一旦全网算力下降让单卡收益<b>略高于最便宜云卡的日租成本</b>，自动化租卡脚本就会立刻抢单填坑，把全网收益重新压回租金线以下。
+          最先被触发的<b>不是 H100/B200，而是 Vast.ai 上的消费级 RTX 5090 / 5080 / 5070 Ti</b>！
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:10px;">
+        <div class="kpi">
+          <div class="kpi-label">锚定租金 (${anchor ? anchor.label : '--'})</div>
+          <div class="kpi-val num blue" style="font-size:17px;">${anchor ? `$${anchor.rawUsdH.toFixed(2)}/h` : '--'}</div>
+          <div class="kpi-sub">${anchor ? `日租 ¥${anchor.dayCny.toFixed(1)} · ${customUsdHVal > 0 ? '手动输入' : anchor.platform}` : '--'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">触发算力剩余线</div>
+          <div class="kpi-val num amber" style="font-size:17px;">${anchor ? `${anchor.eqNetPct.toFixed(1)}%` : '--'}</div>
+          <div class="kpi-sub">${anchor ? `或算力100%需币价 $${anchor.eqCoinPrice.toFixed(2)}` : '--'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">5070 日毛收 / 日净上限</div>
+          <div class="kpi-val num green" style="font-size:17px;">${anchor ? `¥${anchor.cap5070Cny.toFixed(1)}` : '--'}</div>
+          <div class="kpi-sub">${anchor ? `扣电${state.elecEnabled ? '¥' + elecDay5070.toFixed(2) : '免'} → 净 ¥${anchor.net5070Day.toFixed(1)}/天` : '--'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">5070 最快回本 ${ev5070 ? fmtPriceBtn(ev5070, { compact: true }) : ''}</div>
+          <div class="kpi-val num ${anchor && anchor.pb5070Months <= 12 ? 'green' : 'amber'}" style="font-size:17px;">${anchor ? fmtPbM(anchor.pb5070Months) : '--'}</div>
+          <div class="kpi-sub">${anchor ? `月净上限 ¥${Math.round(anchor.net5070Month)} · 垫+${padPct}%` : '--'}</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>🎛 交互推演参数（实时重算全表）</span><small>安全垫 +${padPct}%</small></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+          <div class="seg">
+            <button class="${tierMode === 'floor' ? 'active' : ''}" onclick="window.__setCloudTier('floor')">地板抢单价</button>
+            <button class="${tierMode === 'median' ? 'active' : ''}" onclick="window.__setCloudTier('median')">批量中位价</button>
+          </div>
+          <div class="seg">
+            <button class="${padPct === 0 ? 'active' : ''}" onclick="window.__setCloudPad(0)">0% 裸保本</button>
+            <button class="${padPct === 10 ? 'active' : ''}" onclick="window.__setCloudPad(10)">+10% 量化脚本</button>
+            <button class="${padPct === 20 ? 'active' : ''}" onclick="window.__setCloudPad(20)">+20% 人工裸挖</button>
+          </div>
+        </div>
+        <div class="search-row" style="align-items:center;">
+          <select class="input" id="cloudAnchorSel" onchange="window.__setCloudAnchor(this.value)" style="flex:1.2;">${optsHtml}</select>
+          <input class="input num" type="number" min="0" step="0.01" id="cloudCustomInp" value="${state.cloudCustomUsdH || ''}" placeholder="自定义 $/h" style="flex:0.8;" onkeydown="if(event.key==='Enter')window.__applyCloudCustom()" />
+          <button class="btn btn-sm btn-primary" onclick="window.__applyCloudCustom()">应用</button>
+          ${customUsdHVal > 0 ? `<button class="btn btn-sm" onclick="window.__clearCloudCustom()">重置</button>` : ''}
+        </div>
+        <div class="mute" style="font-size:10.5px;margin-top:6px;">
+          💡 安全垫说明：<b>+5%~10%</b> 覆盖矿池抽水(~1%) + 镜像部署/掉线空跑(~3%) + 卖币对冲滑点(~2-3%)，量化抢单脚本在此区间开机；无对冲人工裸挖通常要求 <b>+15%~30%</b>。
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>🧱 三道「收益天花板」墙对比（自有 RTX 5070 视角）</span><small>${state.elecEnabled ? `${getTier().name} · ${totalW5070}W` : '不计电费'}</small></div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+          ${w1 ? `<div class="hyp-card hyp-blue" style="margin-bottom:0;">
+            <div class="hyp-head"><span>第一道墙 · 地板捡漏卡（秒被抢光）</span><span class="badge badge-blue">算力剩 ${w1.eqNetPct.toFixed(1)}%</span></div>
+            <div class="dim">锚定 Vast.ai 地板 5090 ($0.27/h) / 5080 ($0.17/h) / 5070 Ti ($0.14/h) +${padPct}% 垫；币价不变时只需算力跌 <b>${Math.max(0, 100 - w1.eqNetPct).toFixed(0)}%</b> 即触发。<br/>
+            5070 毛收上限 <b>¥${w1.cap5070Cny.toFixed(2)}/天</b> → 净赚 <b class="green">¥${w1.net5070Day.toFixed(2)}/天（月 ¥${Math.round(w1.net5070Month)}）</b> · 当前价回本 <b>${fmtPbM(w1.pb5070Months)}</b>。</div>
+          </div>` : ''}
+          ${w2 && w2b ? `<div class="hyp-card hyp-green" style="margin-bottom:0;border-left-color:var(--green);">
+            <div class="hyp-head"><span>第二道墙 · 中位硬墙（最现实）</span><span class="badge badge-green">算力剩 ${w2b.eqNetPct.toFixed(0)}% ~ ${w2.eqNetPct.toFixed(0)}%</span></div>
+            <div class="dim">地板卡库存有限，真正能涌入数万张填坑的是 <b>Vast.ai 中位 5080 ($0.21/h) / 5070 Ti ($0.20/h)</b> 与 <b>AutoDL 5090 (¥2.78/h)</b>（+${padPct}% 垫）。<br/>
+            5070 毛收上限 <b>¥${w2.cap5070Cny.toFixed(2)} ~ ¥${w2b.cap5070Cny.toFixed(2)}/天</b> → 净赚 <b class="green">¥${w2.net5070Day.toFixed(2)} ~ ¥${w2b.net5070Day.toFixed(2)}/天（月 ¥${Math.round(w2.net5070Month)} ~ ¥${Math.round(w2b.net5070Month)}）</b> · 回本 <b>${fmtPbM(w2b.pb5070Months)} ~ ${fmtPbM(w2.pb5070Months)}</b>。</div>
+          </div>` : ''}
+          ${w3 ? `<div class="hyp-card hyp-amber" style="margin-bottom:0;">
+            <div class="hyp-head"><span>第三道墙 · 极限脉冲（难撑几天）</span><span class="badge badge-amber">算力剩 ${w3.eqNetPct.toFixed(1)}%</span></div>
+            <div class="dim">只有老卡几乎全部出局且中位 5080/5070 Ti 租空时，才会短时撞上 Vast 5090 中位价 ($0.62/h) +${padPct}% 垫。<br/>
+            5070 脉冲毛收可达 <b>¥${w3.cap5070Cny.toFixed(2)}/天</b> → 净赚 <b class="amber">¥${w3.net5070Day.toFixed(2)}/天（月 ¥${Math.round(w3.net5070Month)}）</b> · 回本 <b>${fmtPbM(w3.pb5070Months)}</b>，但机构算力 100% 即挖即卖易反过来砸盘。</div>
+          </div>` : ''}
+        </div>
+        ${renderWallBar("当前 5070 日毛收", baseRev5070Usd * fx, "#3b82f6", "分叉前现状")}
+        ${w1 ? renderWallBar("① 地板捡漏墙", w1.cap5070Cny, "#60a5fa", "Vast 5090 $0.27/h") : ""}
+        ${w2 ? renderWallBar("② 中位墙(5080)", w2.cap5070Cny, "#10b981", "Vast 5080 $0.21/h") : ""}
+        ${w2b ? renderWallBar("② 中位墙(AutoDL)", w2b.cap5070Cny, "#059669", "AutoDL 5090 ¥2.78/h") : ""}
+        ${w3 ? renderWallBar("③ 极限脉冲墙", w3.cap5070Cny, "#f59e0b", "Vast 5090 $0.62/h") : ""}
+        ${state.elecEnabled ? renderWallBar("电费成本底线", elecDay5070, "#ef4444", `${totalW5070}W 阶梯电费`) : ""}
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>10 组白名单云卡回本线全景表</span><small>点行切锚定 · 可横滑</small></div>
+        <div class="scen-table-wrap">
+          <table class="scen-table" style="min-width:660px;">
+            <thead>
+              <tr><th>显卡 / 平台</th><th>跌剩多少回本</th><th>$/TH/d(含垫)</th><th>租金($/h·¥/天)</th><th>算力</th><th>当前日收</th><th>100%保本币价</th><th>5070月净上限</th></tr>
+            </thead>
+            <tbody>
+              ${rows.map((r) => {
+                const isMin = Math.abs(r.cThEff - minCth) < 1e-6;
+                const isAct = r.id === anchorItem.id;
+                return `<tr style="cursor:pointer;${isAct ? 'background:rgba(59,130,246,0.12);' : isMin ? 'background:rgba(16,185,129,0.08);' : ''}" onclick="window.__setCloudAnchor('${r.id}')">
+                  <td><b>${r.label}</b>${isMin ? ' <span class="badge badge-green">最先触发</span>' : ''}<div class="mute" style="font-size:9.5px;">${r.platform}</div></td>
+                  <td class="num ${r.eqNetPct >= 70 ? 'green' : r.eqNetPct >= 45 ? 'amber' : 'red'}"><b>${r.eqNetPct.toFixed(1)}%</b><div class="mute" style="font-size:9.5px;">月净¥${Math.round(r.net5070Month)}</div></td>
+                  <td class="num ${isMin ? 'green' : ''}"><b>$${r.cThEff.toFixed(4)}</b></td>
+                  <td class="num">$${r.rawUsdH.toFixed(2)}<div class="mute" style="font-size:9.5px;">¥${r.dayCny.toFixed(1)}/天</div></td>
+                  <td class="num">${r.th.toFixed(1)} TH</td>
+                  <td class="num">$${r.revUsd.toFixed(2)}</td>
+                  <td class="num">$${r.eqCoinPrice.toFixed(2)}</td>
+                  <td class="num blue"><b>¥${Math.round(r.net5070Month)}</b><div class="mute" style="font-size:9.5px;">${fmtPbM(r.pb5070Months)}</div></td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="mute" style="font-size:10.5px;margin-top:7px;line-height:1.55;">
+          ← 左右滑动表格可查看算力、当前日收、100% 算力保本币价与回本月数。报价来源：2026-12 Vast.ai（地板/中位）、RunPod Community、AutoDL 官方公开价；算力来自 Kryptex 2026-12-19 快照（旧 INT7 基准）。
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>⚠ 两个必知的现实变量（别把天花板当保底）</span></div>
+        <div style="font-size:12.5px;color:var(--text-dim);line-height:1.7;">
+          <p style="margin:0 0 6px;"><b class="red">1. 它只「封顶」不「保底」：</b>如果分叉后 PRL 币价跌破 $${prlPrice.toFixed(2)}（近 30 天已跌 -26.8%），云端租卡会全线退出，但你的自有卡真实收入也会同步下滑，最终演变成自有卡之间硬抗电费互卷。</p>
+          <p style="margin:0;"><b class="amber">2. FP8 切题与云平台风控：</b>切换 FP8 后 H100/B200 相对 50 系的算力比可能拉大，若放大 3~4 倍企业卡也会提前进场压低天花板；另 <b>AutoDL / RunPod</b> 通常禁止长期跑纯 PoW 挖矿（有封号风险），真正最快把坑填平的是 <b>Vast.ai / Clore.ai</b> 等允许自由调度算力的 P2P 市场（许多机器本身就挂在「AI 租用 ↔ 挖矿」之间自动切换）。</p>
+        </div>
+      </div>
     `;
   }
 
@@ -2313,6 +2535,17 @@
   window.__setCoinDetailTab = (t) => { state.coinDetailTab = t; saveState(); if (state.activeCoin) renderCoinDetail(state.activeCoin); };
   window.__setAppleTab = (t) => { state.appleTab = t; saveState(); renderApplePage(); };
   window.__setForkTab = (t) => { state.forkTab = t; saveState(); renderForkPage(); };
+  window.__setCloudTier = (t) => { state.cloudTier = t; state.cloudCustomUsdH = ""; saveState(); renderForkPage(); };
+  window.__setCloudPad = (p) => { state.cloudPad = Number(p) || 0; saveState(); renderForkPage(); };
+  window.__setCloudAnchor = (id) => { state.cloudAnchorId = id; state.cloudCustomUsdH = ""; saveState(); renderForkPage(); };
+  window.__applyCloudCustom = () => {
+    const inp = document.getElementById("cloudCustomInp");
+    const v = Number(inp ? inp.value : 0);
+    state.cloudCustomUsdH = v > 0 ? String(v) : "";
+    saveState();
+    renderForkPage();
+  };
+  window.__clearCloudCustom = () => { state.cloudCustomUsdH = ""; saveState(); renderForkPage(); };
   window.__openCoin = (ticker) => openCoinDetail(ticker);
   window.__openForkPage = () => openForkPage();
   window.__setScenario = (sc) => { state.scenario = sc; saveState(); renderActiveTab(); };
